@@ -38,6 +38,7 @@ from mem_struct.formatting import field_label, field_rule
 from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
+from mem_struct.ui.inspector_window import InspectorWindow
 
 
 def _default_data_dir() -> Path:
@@ -74,6 +75,7 @@ class MemStructFormApp(QMainWindow):
         self._connected_buttons: set = set()
 
         self.project: Project
+        self._inspector_window: Optional[InspectorWindow] = None
         self._load_defaults()
 
         self._build_ui()
@@ -282,30 +284,9 @@ class MemStructFormApp(QMainWindow):
         )
         header_layout.addWidget(self.field_hex_focus_lbl)
 
-        # Byte inspector for raw/unset gaps (and any clicked field):
-        # offsets, hex, ASCII and typed views of the selected bytes.
-        self.inspect_lbl = QLabel(
-            "Inspector: click a field or a raw/unset row to explore its bytes"
-        )
-        self.inspect_lbl.setStyleSheet(
-            "font-family: monospace; font-size: 11px; color: #d6e4f0;"
-        )
-        self.inspect_lbl.setWordWrap(True)
-        self.inspect_lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        header_layout.addWidget(self.inspect_lbl)
-
         insp_bar = QHBoxLayout()
-        self.btn_copy_inspect = QPushButton("Copy Inspector Text")
-        self.btn_copy_inspect.clicked.connect(
-            lambda: self._copy_to_clipboard(
-                self.inspect_lbl.text(), "Inspector text copied"
-            )
-        )
         self.btn_copy_record = QPushButton("Copy Record (TSV)")
         self.btn_copy_record.clicked.connect(self._copy_record_tsv)
-        insp_bar.addWidget(self.btn_copy_inspect)
         insp_bar.addWidget(self.btn_copy_record)
         insp_bar.addStretch()
         header_layout.addLayout(insp_bar)
@@ -618,8 +599,19 @@ class MemStructFormApp(QMainWindow):
     # -- byte inspector ----------------------------------------------------
 
     def _show_inspector(self, title: str, addr: int, data: bytes) -> None:
-        """Render typed views of `data` in the inspector label."""
-        self.inspect_lbl.setText(inspect_bytes(self.project.image, title, addr, data))
+        """Open (or reuse) the popup byte inspector over `data`.
+
+        Clicking another field while it is open retargets it; the
+        window stays non-modal so the form remains usable underneath.
+        """
+        if self._inspector_window is None:
+            self._inspector_window = InspectorWindow(
+                self.project.image, title, addr, data, parent=self
+            )
+        else:
+            self._inspector_window.set_data(title, addr, data)
+        self._inspector_window.show()
+        self._inspector_window.raise_()
 
     def _selected_bytes_for(self, kind: str, payload: Any) -> Tuple[str, int, bytes]:
         """Resolve a form row payload to (title, virtual addr, raw bytes)."""
@@ -734,7 +726,8 @@ class MemStructFormApp(QMainWindow):
         )
         menu.addAction("Copy inspector text").triggered.connect(
             lambda: self._copy_to_clipboard(
-                self.inspect_lbl.text(), "Copied inspector text"
+                inspect_bytes(self.project.image, title, addr, raw),
+                "Copied inspector text",
             )
         )
         menu.exec(pos)

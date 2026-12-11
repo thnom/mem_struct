@@ -3,7 +3,7 @@
 import struct
 from typing import Any, Dict, Optional
 
-from mem_struct.labels import humanize_label
+from mem_struct.labels import humanize_label, is_pointer_name
 from mem_struct.types import BE_TYPES
 
 # Format names meaning "treat this field as a pointer and show the string
@@ -17,6 +17,11 @@ DEREF_FORMATS = {
     "utf16be",
     "utf16le",
 }
+
+# ``fmt`` values meaning "follow the pointer and preview what is there".
+# Unlike DEREF_FORMATS these do not assume a string: the target may be a
+# struct/blob that has no type defined yet (see MemoryImage.preview_target).
+REF_FORMATS = {"ref", "target"}
 
 
 def field_rule(fmt_map: Dict[str, Any], f_name: str) -> Dict[str, Any]:
@@ -35,16 +40,18 @@ def field_label(fmt_map: Dict[str, Any], f_name: str) -> str:
     return field_rule(fmt_map, f_name).get("label") or humanize_label(f_name)
 
 
-def default_fmt_for_type(field_type: str) -> str:
-    """Sensible display format derived solely from the field type.
+def default_fmt_for_type(field_type: str, field_name: str = "") -> str:
+    """Sensible display format derived solely from the field type/name.
 
     This makes per-field ``formats`` in project.json unnecessary in the
-    common case -- they remain an override mechanism only.
+    common case -- they remain an override mechanism only. A pointer
+    field following the ``p_`` naming convention (``p_history``) defaults
+    to ``"ref"``: show a preview of the target, not just its address.
     """
     if field_type in ("f32", "f64"):
         return "float"
     if field_type in ("ptr", "ptr64"):
-        return "ptr"
+        return "ref" if is_pointer_name(field_name) else "ptr"
     if field_type in ("u8", "i8"):
         return "dec"
     return "hex"

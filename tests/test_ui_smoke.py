@@ -22,7 +22,13 @@ def app() -> QApplication:
 def seed_project(tmp_path: Path) -> dict:
     """Write a minimal project.json + dump and return its groups."""
     dump = tmp_path / "dump.raw"
-    dump.write_bytes(bytes(0x2000))
+    data = bytearray(0x2000)
+    # Record 0's p_history points at an untyped blob at 0x80001800.
+    import struct as _struct
+
+    _struct.pack_into(">I", data, 0x50, 0x80001800)
+    data[0x1800:0x1810] = bytes.fromhex("0080000a00910027009300010094000100b60004")
+    dump.write_bytes(bytes(data))
     groups = [
         {
             "category": "Test",
@@ -57,6 +63,25 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     # Zero-based C-style indexing: no "#" column, vertical header is 0..n-1.
     assert window.datasheet.verticalHeaderItem(0).text() == "0"
     assert window.record_counter_lbl.text().startswith("Record 0 of ")
+    # p_history (p_ convention) defaults to a ref preview of its target;
+    # its label drops the prefix; clicking Inspect-target bytes opens the pane.
+    from mem_struct.formatting import field_label
+
+    assert field_label({}, "p_history") == "History"
+    payload = next(
+        pay
+        for kind, pay, _b in window._form_rows
+        if kind == "field" and pay["name"] == "p_history"
+    )
+    target = window._pointer_target("field", payload)
+    assert target is not None
+    title, addr, blob = target
+    assert addr == 0x80001800 and blob[:4] == bytes.fromhex("0080000a")
+    headers = [
+        window.datasheet.horizontalHeaderItem(c).text()
+        for c in range(window.datasheet.columnCount())
+    ]
+    assert "History" in headers
     # Navigation re-renders without the PySide6 disconnect warning.
     window._go_to_record(1)
     app.processEvents()

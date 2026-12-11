@@ -1,6 +1,7 @@
 """Tests for field formatting rules and derived values."""
 
 from mem_struct.formatting import (
+    REF_FORMATS,
     default_fmt_for_type,
     derived_value,
     field_label,
@@ -11,6 +12,14 @@ from mem_struct.formatting import (
 
 def test_default_fmt_for_type() -> None:
     assert default_fmt_for_type("ptr") == "ptr"
+    # The p_/ptr_ naming convention defaults a pointer to "ref":
+    # preview the target rather than showing a bare address.
+    assert default_fmt_for_type("ptr", "p_history") == "ref"
+    assert default_fmt_for_type("ptr", "ptr_next") == "ref"
+    assert default_fmt_for_type("ptr", "pHistory") == "ref"
+    assert default_fmt_for_type("ptr", "first_name") == "ptr"
+    assert default_fmt_for_type("ptr64", "p_history") == "ref"
+    assert "ref" in REF_FORMATS
     assert default_fmt_for_type("u8") == "dec"
     assert default_fmt_for_type("i8") == "dec"
     assert default_fmt_for_type("f32") == "float"

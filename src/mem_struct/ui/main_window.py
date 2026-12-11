@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from mem_struct.cheader import parse_c_header
 from mem_struct.dump import build_entries, record_tsv_lines
-from mem_struct.formatting import field_label, field_rule
+from mem_struct.formatting import DEREF_FORMATS, field_label, field_rule
 from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
@@ -563,10 +563,12 @@ class MemStructFormApp(QMainWindow):
                 else:
                     raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
                     val_str = self.project.image.format_field_value(
-                        raw_val, f_type, rule
+                        raw_val, f_type, rule, f_name
                     )
-                    if len(val_str) > 24:
-                        val_str = val_str[:21] + "..."
+                    # Form buttons are short; the full pretty value (incl.
+                    # any ref preview) is in the focus label / TSV copy.
+                    if len(val_str) > 64:
+                        val_str = val_str[:61] + "..."
                     field_hex = chunk[f_off : f_off + size].hex(" ")
 
                 # Pretty by default; "Hex view" swaps every field to its raw bytes.
@@ -724,12 +726,56 @@ class MemStructFormApp(QMainWindow):
         self._show_inspector(label, addr, raw)
         self._render_form_only()
 
+    # Bytes shown when following a pointer field into the inspector.
+    _TARGET_PREVIEW_BYTES = 32
+
+    def _pointer_target(
+        self, kind: str, payload: Any
+    ) -> Optional[Tuple[str, int, bytes]]:
+        """(title, addr, bytes) at a pointer field's target, or None.
+
+        For non-pointer/non-field rows, NULL/missing targets, and fields
+        whose rule chases pointers (deref/DEREF formats -- the pretty
+        value already *is* the target), there is nothing extra to follow.
+        """
+        if kind != "field" or payload.get("type") not in ("ptr", "ptr64"):
+            return None
+        grp = self.project.groups[self.active_group_idx]
+        fmt_map = self.project.cfg.get("formats", {}).get(grp["struct"], {})
+        rule = field_rule(fmt_map, payload["name"])
+        if rule.get("deref") or rule.get("fmt") in DEREF_FORMATS:
+            return None
+        _ea, chunk = self.project.image.get_record_bytes(grp, self.record_idx)
+        if chunk is None:
+            return None
+        f_off = int(payload["offset"])
+        _size, code = BE_TYPES[payload["type"]]
+        if f_off + _size > len(chunk):
+            return None
+        ptr = struct.unpack_from(f">{code}", chunk, f_off)[0]
+        if ptr == 0:
+            return None
+        target = self.project.image.deref_chain(ptr, rule.get("deref") or [])
+        if target is None:
+            return None
+        data = self.project.image.target_bytes(target, self._TARGET_PREVIEW_BYTES)
+        if data is None:
+            return None
+        return (f"{payload['name']} target", target, data)
+
     def _field_context_menu(self, kind: str, payload: Any, pos) -> None:
         """Right-click menu on a form row: inspect + copy helpers."""
         title, addr, raw = self._selected_bytes_for(kind, payload)
         menu = QMenu(self)
         act_inspect = menu.addAction(f"Inspect bytes ({title})")
         act_inspect.triggered.connect(lambda: self._show_inspector(title, addr, raw))
+        target = self._pointer_target(kind, payload)
+        if target is not None:
+            t_title, t_addr, t_data = target
+            act_target = menu.addAction(f"Inspect target… (0x{t_addr:08x})")
+            act_target.triggered.connect(
+                lambda: self._show_inspector(t_title, t_addr, t_data)
+            )
         act_copy_val = menu.addAction("Copy pretty value")
 
         def _copy_val():
@@ -745,7 +791,10 @@ class MemStructFormApp(QMainWindow):
             rv = struct.unpack_from(f">{code}", chunk, f_off)[0] if chunk else 0
             self._copy_to_clipboard(
                 self.project.image.format_field_value(
-                    rv, payload["type"], field_rule(fmt_map, payload["name"])
+                    rv,
+                    payload["type"],
+                    field_rule(fmt_map, payload["name"]),
+                    payload["name"],
                 ),
                 f"Copied {payload['name']}",
             )
@@ -874,7 +923,7 @@ class MemStructFormApp(QMainWindow):
                                     rule = field_rule(fmt_map, f_name)
                                     row_vals.append(
                                         self.project.image.format_field_value(
-                                            raw_val, f_type, rule
+                                            raw_val, f_type, rule, f_name
                                         )
                                     )
 

@@ -35,6 +35,16 @@ Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 
 - `fmt`: `dec`/`hex`/`float`/`ptr`, or a string format that
   dereferences the pointer: `str16be`, `str16le`, `str`, `ascii`.
+- `ref`: follow the pointer and preview its target —
+  `0x8099546c -> 00 80 00 0a …` (or the target's text, if it plainly
+  is a string). This is the **default for `p_`/`ptr_`-named pointer
+  fields** (e.g. `p_history` → label "History"), so no `formats`
+  entry is needed for them; an explicit `fmt` always wins. NULL,
+  out-of-bounds, and all-zero targets degrade to the bare address.
+  Right-click such a field → **Inspect target…** opens its bytes in
+  the inspector pane. When the target area gets a type defined in
+  Ghidra (a real struct), point the field at it and it will render
+  typed instead of as a hex preview.
 - `deref`: `[offsets…]` — follow pointer→pointer hops first, e.g.
   college → string-table entry → name:
   `{"fmt": "str16be", "deref": [0]}`.

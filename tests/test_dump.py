@@ -17,10 +17,13 @@ def make_image() -> MemoryImage:
     struct.pack_into(">I", data, record + 0x00, BASE + 0x1800)  # college
     struct.pack_into(">I", data, record + 0x10, BASE + 0x1400)  # first_name
     struct.pack_into(">I", data, record + 0x14, BASE + 0x1412)  # surname
+    struct.pack_into(">I", data, record + 0x50, BASE + 0x1A00)  # p_history
     data[record + 0x26] = 25  # weight_above_150_lbs
     data[record + 0x27] = 74  # height_inches
     data[0x1400:0x1800] = str16("Jeremy").ljust(0x400, b"\x00")
     data[0x1412:0x1800] = str16("Newberry").ljust(0x400, b"\x00")
+    # p_history target: an untyped blob (u16-looking pairs), not a string.
+    data[0x1A00:0x1A10] = bytes.fromhex("0080000a00910027009300010094000100b60004")
     # College string-table entry: +0 -> long name ptr, +4 -> short, +8 id.
     struct.pack_into(">I", data, 0x1800, BASE + 0x1500)
     struct.pack_into(">I", data, 0x1804, BASE + 0x1600)
@@ -118,3 +121,33 @@ def test_record_tsv_lines() -> None:
     assert "Washington State" in row
     assert "\t175\t" in row
     assert "74 (6'2\")" in row
+
+
+def test_pointer_name_defaults_to_ref_preview() -> None:
+    image = make_image()
+    # No formats rule: p_history follows the ref default, first_name
+    # (a bare pointer field) still shows just its address.
+    blob = image.format_field_value(BASE + 0x1A00, "ptr", {}, "p_history")
+    assert blob.startswith("0x80001a00 -> 00 80 00 0a"), blob
+    assert image.format_field_value(BASE + 0x1400, "ptr", {}, "first_name") == (
+        "0x80001400"
+    )
+    # An explicit ptr override wins over the naming convention.
+    assert (
+        image.format_field_value(BASE + 0x1A00, "ptr", {"fmt": "ptr"}, "p_history")
+        == "0x80001a00"
+    )
+    # NULL, out-of-bounds and all-zero targets degrade to the bare address.
+    assert image.format_field_value(0, "ptr", {}, "p_history") == "NULL"
+    assert image.format_field_value(BASE + 0x99999, "ptr", {}, "p_history") == (
+        "0x80099999"
+    )
+    assert image.format_field_value(BASE + 0x1700, "ptr", {}, "p_history") == (
+        "0x80001700"
+    )
+    assert image.preview_target(0) is None
+    assert image.preview_target(BASE + 0x99999) is None
+    assert image.target_bytes(BASE + 0x1A00, 4) == bytes.fromhex("0080000a")
+    assert image.target_bytes(BASE + 0x99999, 4) is None
+    # A target that plainly is a string previews as that string.
+    assert image.preview_target(BASE + 0x1400) == "Jeremy"

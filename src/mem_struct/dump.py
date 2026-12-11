@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from mem_struct.formatting import (
     DEREF_FORMATS,
+    REF_FORMATS,
+    default_fmt_for_type,
     derived_value,
     field_label,
     field_rule,
@@ -63,14 +65,54 @@ class MemoryImage:
             return elem_addr, None
         return elem_addr, self.data[offset : offset + stride]
 
+    def target_bytes(self, addr: int, size: int) -> Optional[bytes]:
+        """``size`` bytes at virtual ``addr``, or None if outside the dump.
+        Used to open a pointer target in the inspector pane."""
+        offset = addr - self.mem_base
+        if offset < 0 or offset + size > len(self.data):
+            return None
+        return bytes(self.data[offset : offset + size])
+
+    def preview_target(self, ptr: int, preview_bytes: int = 16) -> Optional[str]:
+        """One-line preview of an untyped pointer target, for ``ref`` fields.
+
+        Looks like ``0x8099546c -> 00 80 00 0a 00 91 00 27 …`` -- the target's
+        first bytes as hex, or its readable str16/ascii text when the
+        target plainly is a string. Returns None (caller shows the bare
+        address) when the pointer is NULL/missing/out of bounds or the
+        target is all zero bytes (no information beyond "empty").
+        """
+        if ptr == 0:
+            return None
+        raw = self.target_bytes(ptr, preview_bytes)
+        if raw is None or not any(raw):
+            return None
+        for fmt in ("str16be", "str"):
+            try:
+                text = self.read_cstring(ptr, fmt, max(1, preview_bytes // 2))
+            except Exception:
+                text = None
+            if text and all(32 <= ord(c) < 127 for c in text):
+                return text
+        return " ".join(f"{b:02x}" for b in raw)
+
     def format_field_value(
-        self, raw_val: Any, f_type: str, rule: Dict[str, Any]
+        self,
+        raw_val: Any,
+        f_type: str,
+        rule: Dict[str, Any],
+        field_name: str = "",
     ) -> str:
-        """Format one unpacked value, honouring deref/base_value/also."""
-        fmt = rule.get("fmt")
+        """Format one unpacked value, honouring deref/base_value/also.
+
+        ``field_name`` enables the name-sensitive default: a pointer
+        field named ``p_*`` defaults to the ``ref`` preview (see
+        :func:`default_fmt_for_type`) rather than a bare address.
+        """
+        fmt = rule.get("fmt") or default_fmt_for_type(f_type, field_name)
         deref = rule.get("deref") or []
         if f_type in ("ptr", "ptr64") and (
-            fmt in DEREF_FORMATS or fmt == "ptr" or deref
+            fmt in DEREF_FORMATS or fmt == "ptr" or fmt in REF_FORMATS or deref
         ):
             return self._format_pointer(int(raw_val), f_type, fmt, deref, rule)
         value = _apply_base(raw_val, f_type, fmt, rule)
@@ -97,6 +139,11 @@ class MemoryImage:
             if text is None:
                 return f"0x{target:0{width}x} <oob>"
             return text if text else f"0x{target:0{width}x} <empty>"
+        if fmt in REF_FORMATS:
+            max_len = int(rule.get("max_len", 16))
+            preview = self.preview_target(target, max_len)
+            addr = f"0x{target:0{width}x}"
+            return f"{addr} -> {preview}" if preview else addr
         return "NULL" if target == 0 else f"0x{target:0{width}x}"
 
 
@@ -190,5 +237,8 @@ def _entry_value(
         return "<oob>"
     raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
     return image.format_field_value(
-        raw_val, payload["type"], field_rule(fmt_map, payload["name"])
+        raw_val,
+        payload["type"],
+        field_rule(fmt_map, payload["name"]),
+        payload["name"],
     )

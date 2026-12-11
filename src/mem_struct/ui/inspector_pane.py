@@ -1,4 +1,4 @@
-"""Popup byte inspector: click bytes, see them as standard types."""
+"""Docked byte inspector pane: click bytes, see them as standard types."""
 
 from typing import List, Optional, Tuple
 
@@ -6,11 +6,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QPlainTextEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -19,123 +19,136 @@ from PySide6.QtWidgets import (
 )
 
 from mem_struct.dump import MemoryImage
-from mem_struct.inspector import byte_conversions, inspect_bytes
+from mem_struct.inspector import byte_conversions
 
-COLUMNS = 8
-MONOSPACE = "font-family: monospace;"
+COLUMNS = 4
+MONOSPACE = "font-family: monospace; font-size: 11px;"
 
 
-class InspectorWindow(QDialog):
-    """Window-in-window over a byte range.
+class InspectorPane(QGroupBox):
+    """Right-hand pane over a byte range (field, raw gap, any bytes).
 
-    Each byte is a clickable cell: click selects one byte, shift-click
-    extends the selection to a range. The table below always shows the
-    standard-type conversions for exactly the selected bytes, so
-    selecting ``05`` shows just the 1-byte interpretations.
+    Each byte is a clickable cell in a compact grid: click selects one
+    byte, shift-click extends the selection to a range. The compact
+    conversions table below always shows the standard-type
+    interpretations (BE and LE combined per row) for exactly the
+    selected bytes, so selecting ``05`` shows just the 1-byte types.
     """
 
     def __init__(
         self,
         image: MemoryImage,
-        title: str,
-        addr: int,
-        data: bytes,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__("Inspector", parent)
         self._image = image
-        self._title = title
-        self._addr = addr
-        self._data = bytes(data)
+        self._title = ""
+        self._addr = 0
+        self._data: bytes = b""
         self._anchor: Optional[int] = None
         self._selected: Tuple[int, int] = (0, 0)  # inclusive byte indices
-        self.setWindowTitle(f"Inspector — {title} @ 0x{addr:08x}")
-        self.setMinimumSize(420, 320)
-        self.resize(560, 420)
+        self._cells: List[QPushButton] = []
+        self.setMinimumWidth(248)
         self._build_ui()
-        self._select(0, 0)
 
     # -- construction ------------------------------------------------------
 
     def _build_ui(self) -> None:
-        layout = self.layout()
-        if layout is None:
-            layout = QVBoxLayout(self)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._build_title_label())
         layout.addWidget(self._build_byte_grid())
         layout.addWidget(self._build_selection_label())
         layout.addWidget(self._build_conversions_table(), stretch=1)
-        layout.addWidget(self._build_context_text())
         layout.addLayout(self._build_buttons())
 
+    def _build_title_label(self) -> QLabel:
+        self.title_lbl = QLabel("Click a field or raw/unset row to explore its bytes")
+        self.title_lbl.setWordWrap(True)
+        self.title_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        return self.title_lbl
+
     def _build_byte_grid(self) -> QWidget:
-        grid = QGridLayout()
-        self._cells: List[QPushButton] = []
-        for i, byte in enumerate(self._data):
-            cell = QPushButton(f"{byte:02x}")
-            cell.setFixedSize(42, 28)
-            cell.setStyleSheet(MONOSPACE)
-            cell.clicked.connect(
-                lambda _checked=False, idx=i: self._on_cell_clicked(idx)
-            )
-            grid.addWidget(cell, i // COLUMNS, i % COLUMNS)
-            self._cells.append(cell)
-        if not self._data:
-            grid.addWidget(QLabel("(no bytes)"), 0, 0)
+        self._grid = QGridLayout()
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(3)
         box = QWidget()
-        box.setLayout(grid)
+        box.setLayout(self._grid)
         return box
 
     def _build_selection_label(self) -> QLabel:
         self.selection_lbl = QLabel()
         self.selection_lbl.setStyleSheet(MONOSPACE)
+        self.selection_lbl.setWordWrap(True)
         return self.selection_lbl
 
     def _build_conversions_table(self) -> QTableWidget:
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["Type", "Value (selected bytes)"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(True)
-        return self.table
-
-    def _build_context_text(self) -> QPlainTextEdit:
-        self.context_edit = QPlainTextEdit(
-            inspect_bytes(self._image, self._title, self._addr, self._data)
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.context_edit.setReadOnly(True)
-        self.context_edit.setMaximumHeight(110)
-        self.context_edit.setFont(QFont("Monospace", 10))
-        return self.context_edit
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(20)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setFont(QFont("Monospace", 10))
+        return self.table
 
     def _build_buttons(self) -> QHBoxLayout:
         row = QHBoxLayout()
         for label, handler in (
             ("Copy conversions", self._copy_conversions),
-            ("Copy hex (selected)", self._copy_hex),
+            ("Copy hex", self._copy_hex),
         ):
             btn = QPushButton(label)
             btn.clicked.connect(handler)
             row.addWidget(btn)
-        row.addStretch()
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        row.addWidget(close)
+        hide = QPushButton("✕")
+        hide.setToolTip("Hide inspector pane")
+        hide.clicked.connect(self.hide)
+        row.addWidget(hide)
         return row
 
+    # -- retargeting -------------------------------------------------------
+
     def set_data(self, title: str, addr: int, data: bytes) -> None:
-        """Re-target this window at a new field/range (keeps it open)."""
+        """Point the pane at a new field/range, selecting its first byte."""
         self._title, self._addr, self._data = title, addr, bytes(data)
-        self.setWindowTitle(f"Inspector — {title} @ 0x{addr:08x}")
-        for child in list(self.children()):
-            if isinstance(child, QWidget):
-                child.deleteLater()
-        self._build_ui()
+        self._anchor = None
+        self.title_lbl.setText(f"{title} @ 0x{addr:08x}")
+        self._rebuild_grid()
         self._select(0, 0)
+
+    def show_data(self, title: str, addr: int, data: bytes) -> None:
+        """Retarget and make the pane visible."""
+        self.set_data(title, addr, data)
+        self.show()
+
+    def _rebuild_grid(self) -> None:
+        while self._grid.count():
+            item = self._grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._cells = []
+        for i, byte in enumerate(self._data):
+            cell = QPushButton(f"{byte:02x}")
+            cell.setFixedSize(46, 26)
+            cell.setStyleSheet(MONOSPACE)
+            cell.clicked.connect(
+                lambda _checked=False, idx=i: self._on_cell_clicked(idx)
+            )
+            self._grid.addWidget(cell, i // COLUMNS, i % COLUMNS)
+            self._cells.append(cell)
+        if not self._data:
+            self._grid.addWidget(QLabel("(no bytes)"), 0, 0)
 
     # -- selection ---------------------------------------------------------
 
     def _on_cell_clicked(self, idx: int) -> None:
-        start, end = self._selected
         if self._shift_held() and self._anchor is not None:
             self._select(min(self._anchor, idx), max(self._anchor, idx))
         else:
@@ -148,6 +161,8 @@ class InspectorWindow(QDialog):
 
     def _select(self, start: int, end: int) -> None:
         if not self._data:
+            self.selection_lbl.setText("(no bytes)")
+            self._refresh_table(b"")
             return
         self._selected = (start, end)
         for i, cell in enumerate(self._cells):
@@ -156,12 +171,13 @@ class InspectorWindow(QDialog):
                 MONOSPACE
                 + (" background-color: #1f3a5f; color: #ffffff;" if selected else "")
             )
-        data = self._data[start : end + 1]
+        count = end - start + 1
+        noun = "byte" if count == 1 else "bytes"
         self.selection_lbl.setText(
-            f"Selected +0x{start:02x}..+0x{end:02x} "
-            f"@ 0x{self._addr + start:08x} ({len(data)} bytes): {data.hex(' ')}"
+            f"+0x{start:02x}..+0x{end:02x} @ 0x{self._addr + start:08x}"
+            f" · {count} {noun}" + ("" if start == end else " (shift-click to extend)")
         )
-        self._refresh_table(data)
+        self._refresh_table(self._data[start : end + 1])
 
     def _refresh_table(self, data: bytes) -> None:
         rows = byte_conversions(self._image, data)
@@ -169,6 +185,7 @@ class InspectorWindow(QDialog):
         for r, (label, value) in enumerate(rows):
             self.table.setItem(r, 0, QTableWidgetItem(label))
             self.table.setItem(r, 1, QTableWidgetItem(value))
+        self.table.resizeColumnToContents(0)
 
     # -- copy --------------------------------------------------------------
 

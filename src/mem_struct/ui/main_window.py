@@ -38,7 +38,7 @@ from mem_struct.formatting import field_label, field_rule
 from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
-from mem_struct.ui.inspector_window import InspectorWindow
+from mem_struct.ui.inspector_pane import InspectorPane
 
 
 def _default_data_dir() -> Path:
@@ -75,7 +75,7 @@ class MemStructFormApp(QMainWindow):
         self._connected_buttons: set = set()
 
         self.project: Project
-        self._inspector_window: Optional[InspectorWindow] = None
+        self._inspector: Optional[InspectorPane] = None
         self._load_defaults()
 
         self._build_ui()
@@ -248,7 +248,13 @@ class MemStructFormApp(QMainWindow):
         v_split.setChildrenCollapsible(False)
         v_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         h_split.addWidget(v_split)
-        h_split.setSizes([270, 1100])
+
+        # Right-hand inspector pane: hidden until a field/raw row is
+        # clicked, then shown alongside the form (resizable splitter).
+        self._inspector = InspectorPane(self.project.image)
+        self._inspector.hide()
+        h_split.addWidget(self._inspector)
+        h_split.setSizes([270, 1100, 0])
         return h_split, v_split
 
     def _build_form_panel(self, v_split: QSplitter) -> QVBoxLayout:
@@ -599,19 +605,30 @@ class MemStructFormApp(QMainWindow):
     # -- byte inspector ----------------------------------------------------
 
     def _show_inspector(self, title: str, addr: int, data: bytes) -> None:
-        """Open (or reuse) the popup byte inspector over `data`.
+        """Show/retarget the right-hand inspector pane over `data`.
 
-        Clicking another field while it is open retargets it; the
-        window stays non-modal so the form remains usable underneath.
+        The pane lives in the horizontal splitter, so the form and
+        datasheet stay visible and resizable while exploring raw bytes.
         """
-        if self._inspector_window is None:
-            self._inspector_window = InspectorWindow(
-                self.project.image, title, addr, data, parent=self
-            )
+        assert self._inspector is not None
+        if self._inspector.isHidden():
+            self._inspector.show_data(title, addr, data)
+            self._widen_inspector()
         else:
-            self._inspector_window.set_data(title, addr, data)
-        self._inspector_window.show()
-        self._inspector_window.raise_()
+            self._inspector.set_data(title, addr, data)
+
+    def _widen_inspector(self) -> None:
+        """Give the inspector pane a readable width when it appears."""
+        h_split = self._inspector.parent() if self._inspector else None
+        if isinstance(h_split, QSplitter) and h_split.count() >= 3:
+            widths = h_split.sizes()
+            total = sum(widths) or self.width()
+            inspector_w = 300
+            widths[2] = inspector_w
+            shrink = max(0, sum(widths) - total)
+            if widths[1] > shrink:
+                widths[1] -= shrink
+            h_split.setSizes(widths)
 
     def _selected_bytes_for(self, kind: str, payload: Any) -> Tuple[str, int, bytes]:
         """Resolve a form row payload to (title, virtual addr, raw bytes)."""

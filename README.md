@@ -43,13 +43,16 @@ Editing `project.json`, `Player.h`, or the watched dump hot-reloads
   (`first_name`/`firstName` → "First name").
 
 Clicking any field or raw/unset row opens the **byte inspector**
-window: a grid of the raw hex bytes where you click one byte (or
-shift-click for a range) and the table below converts *exactly those
-bytes* to the standard types they're long enough for — `05` gives
-u8/i8/char, a 4-byte selection also gives u32/i32/f32 and pointer
-candidates dereferenced against the dump (str16/ascii). The window
-is non-modal and retargets when you click another row. Records copy
-out as TSV (buttons, Ctrl+C, context menus).
+pane on the right-hand side: a compact grid of the raw hex bytes
+where you click one byte (or shift-click for a range) and the table
+below converts *exactly those bytes* to the standard types they're
+long enough for — `05` gives u8/i8/char, a 4-byte selection also
+gives u32/i32/f32 and pointer candidates dereferenced against the
+dump (str16/ascii). Big- and little-endian share a row
+(`u16: 6149 / 1304`), so a full selection fits without scrolling.
+The pane retargets when you click another row, and can be hidden
+with its ✕ button. Records copy out as TSV (buttons, Ctrl+C,
+context menus).
 
 ## Develop
 

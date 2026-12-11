@@ -11,6 +11,7 @@ from mem_struct.dump import MemoryImage  # noqa: E402
 from mem_struct.ui.inspector_pane import InspectorPane  # noqa: E402
 
 GAP = bytes.fromhex("1805003e003e0477")
+TWELVE = bytes.fromhex("1805003e003e047740380000")  # Robbie Tobeck's raw gap
 
 
 @pytest.fixture(scope="module")
@@ -88,4 +89,48 @@ def test_eight_byte_selection_is_compact(app: QApplication) -> None:
         "f64",
         "ascii",
     }
+    pane.close()
+
+
+def test_bytes_sit_on_one_row_when_pane_is_wide_enough(
+    app: QApplication,
+) -> None:
+    pane = make_pane()
+    pane.resize(420, 400)
+    pane.set_data("Unset +0x04..0x10", 0x8047B7A8, TWELVE)
+    app.processEvents()
+    rows = {pane._grid.getItemPosition(i)[0] for i in range(pane._grid.count())}
+    assert rows == {0}
+    assert [c.text() for c in pane._cells] == [
+        "18",
+        "05",
+        "00",
+        "3e",
+        "00",
+        "3e",
+        "04",
+        "77",
+        "40",
+        "38",
+        "00",
+        "00",
+    ]
+    assert pane.required_width() <= pane.width()
+    pane.close()
+
+
+def test_grid_rewraps_on_resize(app: QApplication) -> None:
+    pane = make_pane()
+    pane.show()
+    pane.resize(140, 400)
+    pane.set_data("gap", 0x80000010, TWELVE)
+    app.processEvents()
+    narrow = {pane._grid.getItemPosition(i)[0] for i in range(pane._grid.count())}
+    assert len(narrow) > 1
+
+    pane.resize(420, 400)
+    app.processEvents()
+    app.processEvents()  # let deleted narrow cells clear
+    wide = {pane._grid.getItemPosition(i)[0] for i in range(pane._grid.count())}
+    assert wide == {0}
     pane.close()

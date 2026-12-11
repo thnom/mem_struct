@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 from mem_struct.dump import MemoryImage
 from mem_struct.inspector import byte_conversions
 
-COLUMNS = 4
+CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
+CELL_H = 24
+MIN_COLUMNS = 2
 MONOSPACE = "font-family: monospace; font-size: 11px;"
 
 
@@ -48,6 +50,7 @@ class InspectorPane(QGroupBox):
         self._anchor: Optional[int] = None
         self._selected: Tuple[int, int] = (0, 0)  # inclusive byte indices
         self._cells: List[QPushButton] = []
+        self._columns = 1
         self.setMinimumWidth(248)
         self._build_ui()
 
@@ -72,10 +75,23 @@ class InspectorPane(QGroupBox):
     def _build_byte_grid(self) -> QWidget:
         self._grid = QGridLayout()
         self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(3)
+        self._grid.setSpacing(2)
         box = QWidget()
         box.setLayout(self._grid)
         return box
+
+    def _fit_columns(self) -> int:
+        """How many byte cells fit on one row at the pane's current width."""
+        margins = self.layout().contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        return max(MIN_COLUMNS, available // (CELL_W + 2))
+
+    def required_width(self) -> int:
+        """Pane width that keeps the current bytes on a single row."""
+        margins = self.layout().contentsMargins()
+        cells = max(1, len(self._data))
+        # +slack covers the splitter handle / rounding when Qt allocates sizes
+        return margins.left() + margins.right() + cells * (CELL_W + 2) + 6
 
     def _build_selection_label(self) -> QLabel:
         self.selection_lbl = QLabel()
@@ -133,18 +149,33 @@ class InspectorPane(QGroupBox):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
+        self._columns = self._fit_columns()
         self._cells = []
         for i, byte in enumerate(self._data):
             cell = QPushButton(f"{byte:02x}")
-            cell.setFixedSize(46, 26)
+            cell.setFixedSize(CELL_W, CELL_H)
             cell.setStyleSheet(MONOSPACE)
             cell.clicked.connect(
                 lambda _checked=False, idx=i: self._on_cell_clicked(idx)
             )
-            self._grid.addWidget(cell, i // COLUMNS, i % COLUMNS)
+            self._grid.addWidget(cell, i // self._columns, i % self._columns)
             self._cells.append(cell)
         if not self._data:
             self._grid.addWidget(QLabel("(no bytes)"), 0, 0)
+
+    def refresh_grid(self) -> None:
+        """Rebuild the byte grid at the pane's current width, keeping selection."""
+        if self._data:
+            start, end = self._selected
+            self._rebuild_grid()
+            self._select(start, end)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        if self._data and self._fit_columns() != self._columns:
+            start, end = self._selected
+            self._rebuild_grid()
+            self._select(start, end)
 
     # -- selection ---------------------------------------------------------
 

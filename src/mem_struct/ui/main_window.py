@@ -616,19 +616,35 @@ class MemStructFormApp(QMainWindow):
             self._widen_inspector()
         else:
             self._inspector.set_data(title, addr, data)
+            if self._inspector.required_width() > self._inspector.width():
+                self._widen_inspector()
 
     def _widen_inspector(self) -> None:
-        """Give the inspector pane a readable width when it appears."""
+        """Size the inspector pane so its bytes sit on one row."""
         h_split = self._inspector.parent() if self._inspector else None
         if isinstance(h_split, QSplitter) and h_split.count() >= 3:
             widths = h_split.sizes()
             total = sum(widths) or self.width()
-            inspector_w = 300
+            inspector_w = max(300, self._inspector.required_width())
+            inspector_w = min(inspector_w, max(300, total - widths[0] - 200))
             widths[2] = inspector_w
             shrink = max(0, sum(widths) - total)
             if widths[1] > shrink:
                 widths[1] -= shrink
             h_split.setSizes(widths)
+            # Qt may allocate a few px less than requested (splitter
+            # handle); if that still wraps, take the difference from
+            # the form pane and lay out once more.
+            if self._inspector.required_width() > self._inspector.width():
+                widths = h_split.sizes()
+                deficit = self._inspector.required_width() - self._inspector.width()
+                if widths[1] > deficit:
+                    widths[1] -= deficit
+                    widths[2] += deficit
+                    h_split.setSizes(widths)
+            # The grid was laid out at the pane's previous width; rebuild
+            # it now so the bytes reflow onto one row.
+            self._inspector.refresh_grid()
 
     def _selected_bytes_for(self, kind: str, payload: Any) -> Tuple[str, int, bytes]:
         """Resolve a form row payload to (title, virtual addr, raw bytes)."""

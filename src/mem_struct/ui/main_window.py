@@ -1,0 +1,962 @@
+"""Main window: sidebar + access form + datasheet for memory records."""
+
+import json
+import struct
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mem_struct.cheader import parse_c_header
+from mem_struct.dump import build_entries, record_tsv_lines
+from mem_struct.formatting import field_label, field_rule
+from mem_struct.inspector import inspect_bytes
+from mem_struct.project import Project, load_project
+from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
+
+
+def _default_data_dir() -> Path:
+    candidates = [
+        Path(__file__).resolve().parents[3] / "data",
+        Path.cwd() / "data",
+        Path(__file__).resolve().parent / "data",
+    ]
+    return next((c for c in candidates if c.exists()), candidates[0])
+
+
+DATA_DIR = _default_data_dir()
+DEFAULT_STRUCT_HEADER = DATA_DIR / "Player.h"
+DEFAULT_PROJECT = DATA_DIR / "project.json"
+DEFAULT_DUMP = DATA_DIR / "demo.raw"
+
+
+class MemStructFormApp(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("mem_struct — Grouped Sidebar, Access Form & Datasheet")
+        # Freely resizable: ignore children's packed minimum-size hints
+        # (wide datasheet, long status text) instead of inheriting them.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setMinimumSize(320, 240)
+        self.resize(1380, 780)
+
+        self.active_group_idx: int = 0
+        self.record_idx: int = 0
+        self.selected_field_name: Optional[str] = None
+        self._syncing_selection: bool = False
+        self._form_signature: Optional[Tuple[Any, ...]] = None
+        self._form_rows: List[Tuple[str, Any, QPushButton]] = []
+        self._connected_buttons: set = set()
+
+        self.project: Project
+        self._load_defaults()
+
+        self._build_ui()
+        self._populate_sidebar()
+        self._select_group(0, record_idx=0)
+        self._setup_hot_reload()
+
+    # -- default loading / hot reload ------------------------------------
+
+    def _load_defaults(self) -> None:
+        """(Re)load project.json + its dump + Player.h (see project.py)."""
+        self.project = load_project(
+            DEFAULT_PROJECT, DEFAULT_STRUCT_HEADER, DEFAULT_DUMP
+        )
+
+    def _setup_hot_reload(self) -> None:
+        """Watch the default data files; reload (debounced) when they change."""
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.fileChanged.connect(lambda _p: self._schedule_reload())
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setSingleShot(True)
+        self._reload_timer.setInterval(250)
+        self._reload_timer.timeout.connect(self._hot_reload)
+        self._refresh_watched_files()
+
+    def _watched_paths(self) -> List[str]:
+        paths = [DEFAULT_PROJECT, DEFAULT_STRUCT_HEADER]
+        dump = self.project.dump_path
+        if dump is not None and Path(dump).exists():
+            paths.append(Path(dump))
+        return [str(p) for p in paths if Path(p).exists()]
+
+    def _refresh_watched_files(self) -> None:
+        """Re-apply the watch list (e.g. after dump_path changes). QFileSystemWatcher
+        drops watches on replaced files, so re-add anything missing each reload."""
+        want = set(self._watched_paths())
+        have = set(self._watcher.files())
+        for p in want - have:
+            self._watcher.addPath(p)
+
+    def _schedule_reload(self) -> None:
+        # Editors often save non-atomically / emit several events; debounce.
+        self._reload_timer.start()
+
+    def _hot_reload(self) -> None:
+        """Reload defaults from disk, preserving the current selection if possible."""
+        prev_group, prev_record = self.active_group_idx, self.record_idx
+        prev_title = None
+        if self.project.groups and 0 <= prev_group < len(self.project.groups):
+            prev_title = self.project.groups[prev_group].get("title")
+        try:
+            self._load_defaults()
+        except Exception as exc:  # e.g. half-written JSON during save
+            self.status_label.setText(f"Hot-reload failed: {exc}")
+            self._reload_timer.start()  # retry once the save settles
+            return
+
+        self._refresh_watched_files()
+        self._form_signature = None  # force form rows to rebuild with new labels/fmts
+        if hasattr(self, "mem_base_edit"):
+            self.mem_base_edit.setText(f"0x{self.project.mem_base:08x}")
+
+        # Restore selection: prefer the same group title, else same index.
+        self._populate_sidebar()
+        restored = False
+        if prev_title is not None:
+            for i, g in enumerate(self.project.groups):
+                if g.get("title") == prev_title:
+                    self._select_group(i, record_idx=prev_record)
+                    restored = True
+                    break
+        if not restored and self.project.groups:
+            self._select_group(
+                max(0, min(prev_group, len(self.project.groups) - 1)),
+                record_idx=prev_record,
+            )
+        elif not self.project.groups:
+            self._render_all(rebuild_table=True)
+        dump_name = Path(self.project.dump_source).name
+        self.status_label.setText(f"Reloaded project.json + {dump_name}")
+
+    def _build_ui(self) -> None:
+        root = QWidget()
+        root.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setCentralWidget(root)
+        main_layout = QVBoxLayout(root)
+        app_font = self.font()
+        app_font.setPointSize(11)
+        self.setFont(app_font)
+        main_layout.addLayout(self._build_top_bar())
+        h_split, v_split = self._build_splits()
+        main_layout.addWidget(h_split, stretch=1)
+        form_outer = self._build_form_panel(v_split)
+        self._build_nav_bar(form_outer)
+        self._build_datasheet_panel(v_split)
+
+    def _build_top_bar(self) -> QHBoxLayout:
+        # Top file / dump bar
+        top_bar = QHBoxLayout()
+        btn_structs = QPushButton("Load Structs JSON...")
+        btn_structs.clicked.connect(self.load_structs_json)
+        btn_c_header = QPushButton("Load C Header...")
+        btn_c_header.clicked.connect(self.load_c_header)
+        btn_cfg = QPushButton("Load Project JSON...")
+        btn_cfg.clicked.connect(self.load_project_json)
+        btn_reload = QPushButton("Reload Defaults")
+        btn_reload.clicked.connect(self._hot_reload)
+        btn_dump = QPushButton("Load RAM Dump...")
+        btn_dump.clicked.connect(self.load_dump_file)
+
+        self.mem_base_edit = QLineEdit(f"0x{self.project.mem_base:08x}")
+        self.mem_base_edit.setFixedWidth(105)
+        btn_apply_base = QPushButton("Set Mem Base")
+        btn_apply_base.clicked.connect(self.apply_mem_base)
+
+        self.show_raw_chk = QCheckBox("Show Unset/Raw Gaps")
+        self.show_raw_chk.setChecked(True)
+        self.show_raw_chk.stateChanged.connect(
+            lambda _state: self._render_all(rebuild_table=True)
+        )
+
+        self.show_hex_chk = QCheckBox("Hex view")
+        self.show_hex_chk.setChecked(False)
+        self.show_hex_chk.setToolTip(
+            "Pretty values (dereferenced strings, feet/inches…) by default; tick to show raw field bytes instead"
+        )
+        self.show_hex_chk.stateChanged.connect(lambda _state: self._render_form_only())
+
+        self.status_label = QLabel(
+            f"{Path(self.project.dump_source).name} ({len(self.project.image.data)} bytes)"
+        )
+        self.status_label.setStyleSheet("color: #8b949e;")
+        self.status_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self.status_label.setToolTip(
+            f"{self.project.dump_source}\nEditing project.json / Player.h reloads automatically"
+        )
+
+        top_bar.addWidget(btn_structs)
+        top_bar.addWidget(btn_c_header)
+        top_bar.addWidget(btn_cfg)
+        top_bar.addWidget(btn_reload)
+        top_bar.addWidget(btn_dump)
+        top_bar.addWidget(QLabel("Mem Base:"))
+        top_bar.addWidget(self.mem_base_edit)
+        top_bar.addWidget(btn_apply_base)
+        top_bar.addWidget(self.show_raw_chk)
+        top_bar.addWidget(self.show_hex_chk)
+        top_bar.addWidget(self.status_label, stretch=1)
+        return top_bar
+
+    def _build_splits(self) -> Tuple[QSplitter, QSplitter]:
+        # Horizontal split: Left Sidebar | Right (Access Form + Datasheet)
+        h_split = QSplitter(Qt.Orientation.Horizontal)
+        h_split.setChildrenCollapsible(False)
+        h_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+
+        # Left Sidebar: Grouped Address Tree
+        sidebar_box = QGroupBox("Memory Groups")
+        sidebar_layout = QVBoxLayout(sidebar_box)
+        self.sidebar_tree = QTreeWidget()
+        self.sidebar_tree.setHeaderHidden(True)
+        self.sidebar_tree.itemClicked.connect(self._on_sidebar_item_clicked)
+        sidebar_layout.addWidget(self.sidebar_tree)
+        h_split.addWidget(sidebar_box)
+
+        # Right vertical split: Top Access Form | Bottom Datasheet Table
+        v_split = QSplitter(Qt.Orientation.Vertical)
+        v_split.setChildrenCollapsible(False)
+        v_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        h_split.addWidget(v_split)
+        h_split.setSizes([270, 1100])
+        return h_split, v_split
+
+    def _build_form_panel(self, v_split: QSplitter) -> QVBoxLayout:
+        # --- Access-style Form Panel ---
+        form_container = QWidget()
+        form_outer = QVBoxLayout(form_container)
+        form_outer.setContentsMargins(0, 0, 0, 0)
+
+        header_card = QFrame()
+        header_card.setFrameShape(QFrame.Shape.StyledPanel)
+        header_layout = QVBoxLayout(header_card)
+
+        title_row = QHBoxLayout()
+        self.form_title_lbl = QLabel("Form View")
+        self.form_title_lbl.setStyleSheet("font-size: 15px; font-weight: bold;")
+        self.form_addr_lbl = QLabel("0x00000000")
+        self.form_addr_lbl.setStyleSheet("font-family: monospace; color: #58a6ff;")
+        title_row.addWidget(self.form_title_lbl)
+        title_row.addWidget(self.form_addr_lbl)
+        title_row.addStretch()
+        header_layout.addLayout(title_row)
+
+        self.record_raw_lbl = QLabel("Record Bytes: ")
+        self.record_raw_lbl.setStyleSheet("font-family: monospace; font-size: 12px;")
+        self.record_raw_lbl.setWordWrap(True)
+        header_layout.addWidget(self.record_raw_lbl)
+
+        self.field_hex_focus_lbl = QLabel(
+            "Selected Field Hex: (click any field row below)"
+        )
+        self.field_hex_focus_lbl.setStyleSheet(
+            "font-family: monospace; font-size: 12px; color: #7ee787;"
+        )
+        header_layout.addWidget(self.field_hex_focus_lbl)
+
+        # Byte inspector for raw/unset gaps (and any clicked field):
+        # offsets, hex, ASCII and typed views of the selected bytes.
+        self.inspect_lbl = QLabel(
+            "Inspector: click a field or a raw/unset row to explore its bytes"
+        )
+        self.inspect_lbl.setStyleSheet(
+            "font-family: monospace; font-size: 11px; color: #d6e4f0;"
+        )
+        self.inspect_lbl.setWordWrap(True)
+        self.inspect_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        header_layout.addWidget(self.inspect_lbl)
+
+        insp_bar = QHBoxLayout()
+        self.btn_copy_inspect = QPushButton("Copy Inspector Text")
+        self.btn_copy_inspect.clicked.connect(
+            lambda: self._copy_to_clipboard(
+                self.inspect_lbl.text(), "Inspector text copied"
+            )
+        )
+        self.btn_copy_record = QPushButton("Copy Record (TSV)")
+        self.btn_copy_record.clicked.connect(self._copy_record_tsv)
+        insp_bar.addWidget(self.btn_copy_inspect)
+        insp_bar.addWidget(self.btn_copy_record)
+        insp_bar.addStretch()
+        header_layout.addLayout(insp_bar)
+
+        form_outer.addWidget(header_card)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.fields_widget = QWidget()
+        self.fields_form_layout = QFormLayout(self.fields_widget)
+        scroll.setWidget(self.fields_widget)
+        form_outer.addWidget(scroll, stretch=1)
+        v_split.addWidget(form_container)
+        return form_outer
+
+    def _build_nav_bar(self, form_outer: QVBoxLayout) -> None:
+        # Access-style Record Navigation Bar
+        nav_bar = QHBoxLayout()
+        self.btn_first = QPushButton("|<")
+        self.btn_prev = QPushButton("<")
+        self.btn_next = QPushButton(">")
+        self.btn_last = QPushButton(">|")
+        self.btn_first.setFixedWidth(36)
+        self.btn_prev.setFixedWidth(36)
+        self.btn_next.setFixedWidth(36)
+        self.btn_last.setFixedWidth(36)
+
+        self.record_jump_edit = QLineEdit("0")
+        self.record_jump_edit.setFixedWidth(56)
+        self.record_jump_edit.returnPressed.connect(self._on_record_jump)
+        self.record_counter_lbl = QLabel("Record 0 of 1")
+
+        self.btn_first.clicked.connect(lambda: self._go_to_record(0))
+        self.btn_prev.clicked.connect(lambda: self._go_to_record(self.record_idx - 1))
+        self.btn_next.clicked.connect(lambda: self._go_to_record(self.record_idx + 1))
+        self.btn_last.clicked.connect(self._go_to_last_record)
+
+        nav_bar.addWidget(self.btn_first)
+        nav_bar.addWidget(self.btn_prev)
+        nav_bar.addWidget(QLabel("Record:"))
+        nav_bar.addWidget(self.record_jump_edit)
+        nav_bar.addWidget(self.btn_next)
+        nav_bar.addWidget(self.btn_last)
+        nav_bar.addWidget(self.record_counter_lbl)
+        nav_bar.addStretch()
+        form_outer.addLayout(nav_bar)
+
+    def _build_datasheet_panel(self, v_split: QSplitter) -> None:
+        # --- Synchronized Datasheet / Table Panel ---
+        table_box = QGroupBox("Datasheet View (Synced)")
+        table_layout = QVBoxLayout(table_box)
+        self.datasheet = QTableWidget()
+        self.datasheet.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
+        )
+        self.datasheet.verticalHeader().setDefaultSectionSize(26)
+        self.datasheet.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.datasheet.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.datasheet.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.datasheet.itemSelectionChanged.connect(self._on_table_selection_changed)
+        # Copy support: Ctrl+C copies the selected row; right-click offers
+        # row / whole-sheet TSV. Selection mode stays row-based.
+        self.datasheet.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.datasheet.customContextMenuRequested.connect(self._datasheet_context_menu)
+        act_copy = QAction("Copy Row (TSV)", self)
+        act_copy.setShortcut(QKeySequence.StandardKey.Copy)
+        act_copy.triggered.connect(self._copy_datasheet_row)
+        self.datasheet.addAction(act_copy)
+        table_layout.addWidget(self.datasheet)
+        v_split.addWidget(table_box)
+
+        v_split.setSizes([430, 310])
+
+    def _populate_sidebar(self) -> None:
+        self.sidebar_tree.clear()
+        categories: Dict[str, QTreeWidgetItem] = {}
+
+        for idx, grp in enumerate(self.project.groups):
+            cat_name = grp.get("category", "Entries")
+            if cat_name not in categories:
+                parent_item = QTreeWidgetItem([cat_name])
+                parent_item.setFlags(
+                    parent_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+                )
+                self.sidebar_tree.addTopLevelItem(parent_item)
+                categories[cat_name] = parent_item
+
+            child = QTreeWidgetItem([grp["title"]])
+            child.setData(0, Qt.ItemDataRole.UserRole, idx)
+            categories[cat_name].addChild(child)
+
+        self.sidebar_tree.expandAll()
+
+    def _select_group(self, group_idx: int, record_idx: int = 0) -> None:
+        if not self.project.groups:
+            return
+        self.active_group_idx = max(0, min(group_idx, len(self.project.groups) - 1))
+        grp = self.project.groups[self.active_group_idx]
+        count = max(1, int(grp.get("count", 1)))
+        self.record_idx = max(0, min(record_idx, count - 1))
+        self.selected_field_name = None
+
+        for i in range(self.sidebar_tree.topLevelItemCount()):
+            parent = self.sidebar_tree.topLevelItem(i)
+            for j in range(parent.childCount()):
+                child = parent.child(j)
+                if child.data(0, Qt.ItemDataRole.UserRole) == self.active_group_idx:
+                    self.sidebar_tree.setCurrentItem(child)
+
+        self._render_all(rebuild_table=True)
+
+    def _go_to_record(self, target_idx: int) -> None:
+        if not self.project.groups:
+            return
+        count = max(1, int(self.project.groups[self.active_group_idx].get("count", 1)))
+        self.record_idx = max(0, min(target_idx, count - 1))
+        self._render_all(rebuild_table=False)
+
+    def _go_to_last_record(self) -> None:
+        if not self.project.groups:
+            return
+        count = max(1, int(self.project.groups[self.active_group_idx].get("count", 1)))
+        self.record_idx = count - 1
+        self._render_all(rebuild_table=False)
+
+    def _on_record_jump(self) -> None:
+        try:
+            zero_based = int(self.record_jump_edit.text().strip())
+        except ValueError:
+            return
+        self._go_to_record(zero_based)
+
+    def _on_sidebar_item_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        grp_idx = item.data(0, Qt.ItemDataRole.UserRole)
+        if grp_idx is not None:
+            self._select_group(int(grp_idx), record_idx=0)
+
+    def _on_table_selection_changed(self) -> None:
+        if self._syncing_selection:
+            return
+        selected_rows = self.datasheet.selectionModel().selectedRows()
+        if not selected_rows:
+            return
+        row_idx = selected_rows[0].row()
+        if row_idx != self.record_idx:
+            self.record_idx = row_idx
+            self._render_form_only()
+            self._update_nav_controls()
+
+    def _ensure_form_rows(
+        self, st_def: Dict[str, Any], fmt_map: Dict[str, Any], stride: int
+    ) -> None:
+        signature = (
+            st_def.get("name", ""),
+            stride,
+            self.show_raw_chk.isChecked(),
+            tuple(
+                (f["name"], int(f["offset"]), f["type"])
+                for f in st_def.get("fields", [])
+            ),
+        )
+        if self._form_signature == signature and self._form_rows:
+            return
+
+        # Rows are being rebuilt — clear connected-buttons tracking
+        self._connected_buttons.clear()
+
+        self._form_signature = signature
+        while self.fields_form_layout.count():
+            item = self.fields_form_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        self._form_rows = []
+        entries = build_entries(st_def, stride, self.show_raw_chk.isChecked())
+
+        for kind, payload in entries:
+            if kind == "raw":
+                _, _, label = payload
+                lbl_widget = QLabel(label)
+                btn = QPushButton("")
+                btn.setFixedHeight(34)
+                btn.setStyleSheet(
+                    "text-align: left; font-family: monospace; color: #8b949e; padding: 2px 6px;"
+                )
+                btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                btn.customContextMenuRequested.connect(
+                    lambda pos, p=payload, b=btn: self._field_context_menu(
+                        "raw", p, b.mapToGlobal(pos)
+                    )
+                )
+                self.fields_form_layout.addRow(lbl_widget, btn)
+                self._form_rows.append(("raw", payload, btn))
+            else:
+                f_name = payload["name"]
+                label = field_label(fmt_map, f_name)
+                lbl_widget = QLabel(f"{label}:")
+                btn = QPushButton("")
+                btn.setFixedHeight(34)
+                btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                btn.customContextMenuRequested.connect(
+                    lambda pos, p=payload, b=btn: self._field_context_menu(
+                        "field", p, b.mapToGlobal(pos)
+                    )
+                )
+                self.fields_form_layout.addRow(lbl_widget, btn)
+                self._form_rows.append(("field", payload, btn))
+
+    def _render_form_only(self) -> None:
+        if not self.project.groups:
+            return
+
+        grp = self.project.groups[self.active_group_idx]
+        st_name = grp["struct"]
+        st_def = self.project.structs_map.get(
+            st_name, {"name": st_name, "size": parse_int(grp["stride"]), "fields": []}
+        )
+        fmt_map = self.project.cfg.get("formats", {}).get(st_name, {})
+        stride = parse_int(grp["stride"])
+        elem_addr, chunk = self.project.image.get_record_bytes(grp, self.record_idx)
+
+        self._ensure_form_rows(st_def, fmt_map, stride)
+        self.form_title_lbl.setText(f"{grp['title']}  —  {st_name}")
+        self.form_addr_lbl.setText(f"@ 0x{elem_addr:08x}")
+
+        if chunk is None:
+            self.record_raw_lbl.setText("Record Bytes: <out of dump bounds>")
+            self.field_hex_focus_lbl.setText("Selected Field Hex: <out of bounds>")
+            for _, _, btn in self._form_rows:
+                btn.setText("<out of bounds>")
+            return
+
+        self.record_raw_lbl.setText(
+            f"Record Bytes (+0x00..+0x{stride:02x}): {chunk.hex(' ')}"
+        )
+
+        for kind, payload, btn in self._form_rows:
+            # Only disconnect if we previously connected this button; disconnecting
+            # a clean signal emits a PySide6 RuntimeWarning that cannot be caught.
+            if id(btn) in self._connected_buttons:
+                try:
+                    btn.clicked.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+
+            if kind == "raw":
+                start_o, end_o, label = payload
+                hex_str = chunk[start_o:end_o].hex(" ")
+                btn.setText(f"[RAW]  {hex_str}")
+                btn.clicked.connect(
+                    lambda _checked=False, lbl=label, addr=elem_addr + start_o, hx=hex_str: (
+                        self._focus_hex(lbl, addr, hx)
+                    )
+                )
+                self._connected_buttons.add(id(btn))
+            else:
+                f_name = payload["name"]
+                f_off = int(payload["offset"])
+                f_type = payload["type"]
+                size, code = BE_TYPES[f_type]
+                rule = field_rule(fmt_map, f_name)
+                label = field_label(fmt_map, f_name)
+
+                if f_off + size > len(chunk):
+                    val_str = "<oob>"
+                    field_hex = ""
+                else:
+                    raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
+                    val_str = self.project.image.format_field_value(
+                        raw_val, f_type, rule
+                    )
+                    if len(val_str) > 24:
+                        val_str = val_str[:21] + "..."
+                    field_hex = chunk[f_off : f_off + size].hex(" ")
+
+                # Pretty by default; "Hex view" swaps every field to its raw bytes.
+                # Clicking a field still reports both (value + bytes) in the focus label.
+                if self.show_hex_chk.isChecked():
+                    btn.setText(
+                        f"{field_hex}  (+0x{f_off:02x}, {f_type})"
+                        if field_hex
+                        else "<oob>"
+                    )
+                else:
+                    btn.setText(val_str)
+                is_selected = self.selected_field_name == f_name
+                btn.setStyleSheet(
+                    "text-align: left; font-family: monospace; padding: 2px 6px; "
+                    + (
+                        "background-color: #1f3a5f; color: #ffffff;"
+                        if is_selected
+                        else ""
+                    )
+                )
+                btn.clicked.connect(
+                    lambda _checked=False, fn=f_name, lbl=label, addr=elem_addr + f_off, hx=field_hex, fv=val_str: (
+                        self._on_field_clicked(fn, lbl, addr, hx, fv)
+                    )
+                )
+                self._connected_buttons.add(id(btn))
+
+    # -- clipboard ---------------------------------------------------------
+
+    def _copy_to_clipboard(self, text: str, msg: str = "Copied") -> None:
+        QApplication.clipboard().setText(text)
+        if hasattr(self, "status_label"):
+            self.status_label.setText(msg)
+
+    # -- byte inspector ----------------------------------------------------
+
+    def _show_inspector(self, title: str, addr: int, data: bytes) -> None:
+        """Render typed views of `data` in the inspector label."""
+        self.inspect_lbl.setText(inspect_bytes(self.project.image, title, addr, data))
+
+    def _selected_bytes_for(self, kind: str, payload: Any) -> Tuple[str, int, bytes]:
+        """Resolve a form row payload to (title, virtual addr, raw bytes)."""
+        if not self.project.groups:
+            return "", 0, b""
+        grp = self.project.groups[self.active_group_idx]
+        elem_addr, chunk = self.project.image.get_record_bytes(grp, self.record_idx)
+        if chunk is None:
+            return "", elem_addr, b""
+        if kind == "raw":
+            start_o, end_o, label = payload
+            return label, elem_addr + start_o, chunk[start_o:end_o]
+        f_off = int(payload["offset"])
+        size, _ = BE_TYPES[payload["type"]]
+        return payload["name"], elem_addr + f_off, chunk[f_off : f_off + size]
+
+    # -- record TSV copy ---------------------------------------------------
+
+    def _copy_record_tsv(self) -> None:
+        if not self.project.groups:
+            return
+        lines = record_tsv_lines(
+            self.project.image,
+            self.project.structs_map,
+            self.project.cfg,
+            self.project.groups[self.active_group_idx],
+            self.record_idx,
+        )
+        self._copy_to_clipboard("\n".join(lines), "Copied current record as TSV")
+
+    # -- form row clicks / context menus -----------------------------------
+
+    def _on_field_clicked(
+        self, field_name: str, label: str, addr: int, hex_str: str, val_str: str
+    ) -> None:
+        self.selected_field_name = field_name
+        self.field_hex_focus_lbl.setText(
+            f"Selected Field [{label}] @ 0x{addr:08x}: {val_str}  |  Bytes: {hex_str}"
+        )
+        _t, _a, raw = self._selected_bytes_for(
+            "field",
+            {
+                "name": field_name,
+                "offset": addr - self._row_elem_addr(),
+                "type": self._row_field_type(field_name),
+            },
+        )
+        self._show_inspector(label, addr, raw)
+        self._render_form_only()
+
+    def _row_elem_addr(self) -> int:
+        if not self.project.groups:
+            return 0
+        return self.project.image.get_record_bytes(
+            self.project.groups[self.active_group_idx], self.record_idx
+        )[0]
+
+    def _row_field_type(self, f_name: str) -> str:
+        for _k, payload, _b in self._form_rows:
+            if _k == "field" and payload.get("name") == f_name:
+                return payload.get("type", "u8")
+        return "u8"
+
+    def _focus_hex(self, label: str, addr: int, hex_str: str) -> None:
+        self.selected_field_name = None
+        self.field_hex_focus_lbl.setText(
+            f"Selected [{label}] @ 0x{addr:08x}:  Bytes: {hex_str}"
+        )
+        _t, _a, raw = self._selected_bytes_for(
+            "raw",
+            [
+                addr - self._row_elem_addr(),
+                addr - self._row_elem_addr() + len(hex_str.replace(" ", "")) // 2,
+                label,
+            ],
+        )
+        self._show_inspector(label, addr, raw)
+        self._render_form_only()
+
+    def _field_context_menu(self, kind: str, payload: Any, pos) -> None:
+        """Right-click menu on a form row: inspect + copy helpers."""
+        title, addr, raw = self._selected_bytes_for(kind, payload)
+        menu = QMenu(self)
+        act_inspect = menu.addAction(f"Inspect bytes ({title})")
+        act_inspect.triggered.connect(lambda: self._show_inspector(title, addr, raw))
+        act_copy_val = menu.addAction("Copy pretty value")
+
+        def _copy_val():
+            # Recompute the pretty value for this row
+            if kind != "field":
+                self._copy_to_clipboard(raw.hex(" "), "Copied raw bytes")
+                return
+            grp = self.project.groups[self.active_group_idx]
+            fmt_map = self.project.cfg.get("formats", {}).get(grp["struct"], {})
+            f_off = int(payload["offset"])
+            _sz, code = BE_TYPES[payload["type"]]
+            _ea, chunk = self.project.image.get_record_bytes(grp, self.record_idx)
+            rv = struct.unpack_from(f">{code}", chunk, f_off)[0] if chunk else 0
+            self._copy_to_clipboard(
+                self.project.image.format_field_value(
+                    rv, payload["type"], field_rule(fmt_map, payload["name"])
+                ),
+                f"Copied {payload['name']}",
+            )
+
+        act_copy_val.triggered.connect(_copy_val)
+        menu.addAction("Copy hex bytes").triggered.connect(
+            lambda: self._copy_to_clipboard(raw.hex(" "), "Copied hex bytes")
+        )
+        menu.addAction("Copy address").triggered.connect(
+            lambda: self._copy_to_clipboard(f"0x{addr:08x}", "Copied address")
+        )
+        menu.addAction("Copy inspector text").triggered.connect(
+            lambda: self._copy_to_clipboard(
+                self.inspect_lbl.text(), "Copied inspector text"
+            )
+        )
+        menu.exec(pos)
+
+    # -- datasheet copy ----------------------------------------------------
+
+    def _datasheet_tsv(self, rows: List[int]) -> str:
+        headers = [
+            self.datasheet.horizontalHeaderItem(c).text()
+            if self.datasheet.horizontalHeaderItem(c)
+            else ""
+            for c in range(self.datasheet.columnCount())
+        ]
+        lines = ["\t".join(headers)]
+        for r in rows:
+            cells = []
+            for c in range(self.datasheet.columnCount()):
+                item = self.datasheet.item(r, c)
+                cells.append(item.text() if item else "")
+            lines.append("\t".join(cells))
+        return "\n".join(lines)
+
+    def _copy_datasheet_row(self) -> None:
+        rows = [idx.row() for idx in self.datasheet.selectionModel().selectedRows()]
+        if not rows:
+            rows = [self.record_idx]
+        self._copy_to_clipboard(self._datasheet_tsv(rows), "Copied datasheet row (TSV)")
+
+    def _copy_datasheet_all(self) -> None:
+        if not self.project.groups:
+            return
+        grp = self.project.groups[self.active_group_idx]
+        count = max(1, int(grp.get("count", 1)))
+        rows = [
+            record_tsv_lines(
+                self.project.image, self.project.structs_map, self.project.cfg, grp, r
+            )
+            for r in range(count)
+        ]
+        header = rows[0][0] if rows else "Address"
+        body = [r[1] for r in rows]
+        self._copy_to_clipboard(
+            "\n".join([header] + body), f"Copied all {count} records (TSV)"
+        )
+
+    def _datasheet_context_menu(self, pos) -> None:
+        menu = QMenu(self)
+        menu.addAction("Copy Row (TSV)").triggered.connect(self._copy_datasheet_row)
+        menu.addAction("Copy All Records (TSV)").triggered.connect(
+            self._copy_datasheet_all
+        )
+        menu.addAction("Copy Record (form TSV)").triggered.connect(
+            self._copy_record_tsv
+        )
+        menu.exec(self.datasheet.viewport().mapToGlobal(pos))
+
+    def _render_datasheet(self, force_rebuild: bool = True) -> None:
+        if not self.project.groups:
+            return
+
+        grp = self.project.groups[self.active_group_idx]
+        count = max(1, int(grp.get("count", 1)))
+
+        self._syncing_selection = True
+        try:
+            if force_rebuild:
+                st_name = grp["struct"]
+                st_def = self.project.structs_map.get(
+                    st_name,
+                    {"name": st_name, "size": parse_int(grp["stride"]), "fields": []},
+                )
+                fmt_map = self.project.cfg.get("formats", {}).get(st_name, {})
+                stride = parse_int(grp["stride"])
+                entries = build_entries(st_def, stride, self.show_raw_chk.isChecked())
+
+                headers: List[str] = ["Address"]
+                for kind, payload in entries:
+                    if kind == "raw":
+                        headers.append(payload[2])
+                    else:
+                        headers.append(field_label(fmt_map, payload["name"]))
+
+                self.datasheet.setColumnCount(len(headers))
+                self.datasheet.setRowCount(count)
+                self.datasheet.setHorizontalHeaderLabels(headers)
+                # Vertical header is the (zero-based) array index — C-style.
+                self.datasheet.setVerticalHeaderLabels([str(i) for i in range(count)])
+
+                for r_idx in range(count):
+                    elem_addr, chunk = self.project.image.get_record_bytes(grp, r_idx)
+                    row_vals = [f"0x{elem_addr:08x}"]
+
+                    if chunk is None:
+                        row_vals.extend(["<oob>"] * len(entries))
+                    else:
+                        for kind, payload in entries:
+                            if kind == "raw":
+                                s_o, e_o, _ = payload
+                                row_vals.append(chunk[s_o:e_o].hex(" "))
+                            else:
+                                f_off = int(payload["offset"])
+                                f_type = payload["type"]
+                                f_name = payload["name"]
+                                fsize, code = BE_TYPES[f_type]
+                                if f_off + fsize > len(chunk):
+                                    row_vals.append("<oob>")
+                                else:
+                                    raw_val = struct.unpack_from(
+                                        f">{code}", chunk, f_off
+                                    )[0]
+                                    rule = field_rule(fmt_map, f_name)
+                                    row_vals.append(
+                                        self.project.image.format_field_value(
+                                            raw_val, f_type, rule
+                                        )
+                                    )
+
+                    for c_idx, text in enumerate(row_vals):
+                        item = QTableWidgetItem(text)
+                        if entries and c_idx >= 1 and entries[c_idx - 1][0] == "raw":
+                            item.setForeground(Qt.GlobalColor.gray)
+                        self.datasheet.setItem(r_idx, c_idx, item)
+
+            self.datasheet.selectRow(self.record_idx)
+        finally:
+            self._syncing_selection = False
+
+    def _update_nav_controls(self) -> None:
+        if not self.project.groups:
+            return
+        count = max(1, int(self.project.groups[self.active_group_idx].get("count", 1)))
+        self.record_jump_edit.setText(str(self.record_idx))
+        self.record_counter_lbl.setText(f"Record {self.record_idx} of {count - 1}")
+        self.btn_first.setEnabled(self.record_idx > 0)
+        self.btn_prev.setEnabled(self.record_idx > 0)
+        self.btn_next.setEnabled(self.record_idx < count - 1)
+        self.btn_last.setEnabled(self.record_idx < count - 1)
+
+    def _render_all(self, rebuild_table: bool = True) -> None:
+        self._render_form_only()
+        self._render_datasheet(force_rebuild=rebuild_table)
+        self._update_nav_controls()
+
+    def apply_mem_base(self) -> None:
+        try:
+            base = parse_hex_int(self.mem_base_edit.text())
+        except ValueError as exc:
+            QMessageBox.critical(self, "Invalid Mem Base", str(exc))
+            return
+        self.project.mem_base = base
+        self.project.image.mem_base = base
+        self._render_all(rebuild_table=True)
+
+    def load_structs_json(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Select Ghidra Structs JSON", "", "JSON (*.json);;All (*)"
+        )
+        if not path_str:
+            return
+        data = json.loads(Path(path_str).read_text())
+        if (
+            isinstance(data, dict)
+            and "structs" in data
+            and isinstance(data["structs"], list)
+        ):
+            self.project.structs_map = {
+                item["name"]: item for item in data["structs"] if "name" in item
+            }
+        elif isinstance(data, dict):
+            self.project.structs_map = data
+        self.status_label.setText(f"Loaded structs: {Path(path_str).name}")
+        self._render_all(rebuild_table=True)
+
+    def load_c_header(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Select Ghidra C Header", "", "C Header (*.h *.c *.txt);;All (*)"
+        )
+        if not path_str:
+            return
+        parsed = parse_c_header(Path(path_str).read_text())
+        if not parsed:
+            self.status_label.setText(f"No structs found in {Path(path_str).name}")
+            return
+        self.project.structs_map = {
+            item["name"]: item for item in parsed if "name" in item
+        }
+        self.status_label.setText(
+            f"Loaded {len(self.project.structs_map)} structs from {Path(path_str).name}"
+        )
+        self._render_all(rebuild_table=True)
+
+    def load_project_json(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Select Project Config JSON", "", "JSON (*.json);;All (*)"
+        )
+        if not path_str:
+            return
+        self.project.cfg = json.loads(Path(path_str).read_text())
+        if "mem_base" in self.project.cfg:
+            self.project.mem_base = parse_int(self.project.cfg["mem_base"])
+            self.project.image.mem_base = self.project.mem_base
+            self.mem_base_edit.setText(f"0x{self.project.mem_base:08x}")
+        groups = self.project.cfg.get("groups")
+        if isinstance(groups, list) and groups:
+            self.project.groups = groups
+            self._populate_sidebar()
+            self._select_group(0, record_idx=0)
+        else:
+            self._render_all(rebuild_table=True)
+        self.status_label.setText(f"Loaded project config: {Path(path_str).name}")
+
+    def load_dump_file(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Select RAM Dump", "", "Dump (*.raw *.bin *.dmp);;All (*)"
+        )
+        if not path_str:
+            return
+        data = Path(path_str).read_bytes()
+        self.project.image = type(self.project.image)(data, self.project.mem_base)
+        self.project.dump_path = Path(path_str)
+        self.project.dump_source = str(Path(path_str))
+        self.status_label.setText(
+            f"Loaded dump: {Path(path_str).name} ({len(data)} bytes)"
+        )
+        self._render_all(rebuild_table=True)

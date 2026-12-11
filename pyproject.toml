@@ -1,7 +1,7 @@
 [project]
 name = "mem-struct"
 version = "0.1.0"
-description = "Add your description here"
+description = "View memory dumps as typed structs (Ghidra C headers + project.json)"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -9,8 +9,36 @@ dependencies = [
 ]
 
 [project.scripts]
-mem-struct = "mem_struct:main"
+mem-struct = "mem_struct.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.14,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 88
+target-version = "py39"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]  # UP omitted: keep typing.* for py3.9
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.uv]
+package = true
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]

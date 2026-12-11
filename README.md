@@ -7,9 +7,12 @@ per-field display overrides.
 ## Run
 
 ```sh
-uv sync            # installs PySide6 + dev deps (pytest, ruff)
-uv run mem-struct
+uv sync --group dev   # installs PySide6 + dev deps (pytest, ruff)
+uv run mem-struct     # or: make run
 ```
+
+Requires Python ≥3.9 and [uv](https://docs.astral.sh/uv/). CI
+(`.github/workflows/ci.yml`) runs lint + tests + build on every push.
 
 Defaults are loaded from `data/`:
 
@@ -39,13 +42,22 @@ Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 - `label`: explicit label; otherwise C names are humanised
   (`first_name`/`firstName` → "First name").
 
-Unset/raw gaps can be explored in the byte inspector (right-click a
-row), and records copy out as TSV (buttons, Ctrl+C, context menus).
+Clicking any field or raw/unset row opens the **byte inspector**
+window: a grid of the raw hex bytes where you click one byte (or
+shift-click for a range) and the table below converts *exactly those
+bytes* to the standard types they're long enough for — `05` gives
+u8/i8/char, a 4-byte selection also gives u32/i32/f32 and pointer
+candidates dereferenced against the dump (str16/ascii). The window
+is non-modal and retargets when you click another row. Records copy
+out as TSV (buttons, Ctrl+C, context menus).
 
 ## Develop
 
 ```sh
-uv run ruff check src tests
-uv run ruff format src tests
-uv run pytest
+make check      # ruff check + format --check + pytest
+make format     # auto-fix lint/format
+make test
+make build      # check, then uv build (wheel + sdist)
 ```
+
+Or directly: `uv run ruff check src tests`, `uv run pytest`.

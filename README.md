@@ -16,14 +16,17 @@ Requires Python ≥3.9 and [uv](https://docs.astral.sh/uv/). CI
 
 Defaults are loaded from `data/`:
 
-- `data/project.json` — `mem_base`, `dump_path` (absolute ok, so a
-  large dump can stay in your decomp repo), `groups[]`
-  (`base_addr`/`stride` may be `"0x…"` hex strings), and `formats`
-  overrides (only where needed — everything else is derived from the
-  header/types).
+- `data/project.json` — your local config (gitignored; copy
+  `data/project.example.json` and set `dump_path` to your dump).
+  `mem_base`, `dump_path` (absolute ok, so a large dump can stay
+  outside this repo), `groups[]` (`base_addr`/`stride` may be
+  `"0x…"` hex strings), and `formats` overrides (only where needed
+  — everything else is derived from the header/types).
 - `data/Player.h` — Ghidra-exported C struct(s), parsed at startup
   (no generated JSON copy to drift).
-- `data/demo.raw` — fallback dump if `dump_path` is unset.
+- `data/demo.raw` — 4 KiB synthetic fallback dump if `dump_path`
+  is unset. Real dumps (`*.raw`/`*.bin`/`*.dmp`) are gitignored —
+  never commit one.
 
 Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 (debounced 250 ms, selection preserved).

@@ -1,0 +1,55 @@
+{
+  "mem_base": "0x80000000",
+  "dump_path": "/absolute/path/to/your/mem1_dump.raw",
+  "groups": [
+    {
+      "category": "Player Arrays",
+      "title": "Array<Player>[53] @ 0x8047B7A4",
+      "struct": "Player",
+      "base_addr": "0x8047B7A4",
+      "count": 53,
+      "stride": "0x54"
+    },
+    {
+      "category": "Player Arrays",
+      "title": "Array<Player>[53] @ 0x8047CCF8",
+      "struct": "Player",
+      "base_addr": "0x8047CCF8",
+      "count": 53,
+      "stride": "0x54"
+    },
+    {
+      "category": "All Players",
+      "title": "Array<Player>[1092] @ 0x80946F28",
+      "struct": "Player",
+      "base_addr": "0x80946F28",
+      "count": 1092,
+      "stride": "0x54"
+    }
+  ],
+  "formats": {
+    "Player": {
+      "college": {
+        "fmt": "str16be",
+        "deref": [
+          0
+        ]
+      },
+      "first_name": {
+        "fmt": "str16be"
+      },
+      "surname": {
+        "fmt": "str16be"
+      },
+      "weight_above_150_lbs": {
+        "base_value": 150
+      },
+      "height_inches": {
+        "fmt": "dec",
+        "also": [
+          "feet_inches"
+        ]
+      }
+    }
+  }
+}

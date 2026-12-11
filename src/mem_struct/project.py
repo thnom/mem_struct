@@ -35,8 +35,9 @@ def load_project(project_path: Path, header_path: Path, fallback_dump: Path) -> 
     """Load project.json, its dump, and C-header structs from disk.
 
     ``dump_path`` in project.json (absolute) wins over the fallback dump,
-    so a large mem1 dump can stay in the decomp repo instead of being
-    copied here. Structs come from the C header (single source of truth).
+    so a large dump can stay outside this repo (dumps are gitignored;
+    see data/project.example.json). Structs come from the C header
+    (single source of truth).
     """
     cfg = _load_cfg(project_path)
     project = Project(cfg=cfg)

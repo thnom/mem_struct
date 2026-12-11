@@ -14,3 +14,11 @@ wheels/
 .ruff_cache/
 .coverage
 htmlcov/
+
+
+# Your real dump / local config (see data/project.example.json)
+data/project.json
+*.raw
+*.bin
+*.dmp
+!data/demo.raw

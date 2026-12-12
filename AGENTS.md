@@ -7,7 +7,10 @@ commit history. For how to use/build the app, see `README.md`.
 
 - **C header is the single source of truth for layout.** `data/Player.h`
   is parsed directly; there is deliberately no generated JSON copy of
-  the struct to drift out of sync. `project.json` holds only groups,
+  the struct to drift out of sync. The loop back into Ghidra is
+  `cheader_export.py` (File → Export C Header, Ghidra vocab +
+  explicit `undefined pad_0x…` gaps) → Ghidra File → Parse C Source.
+  Ghidra's parser must use a 4-byte pointer config for this target. `project.json` holds only groups,
   `mem_base`/`dump_path`, and per-field display overrides that can't be
   derived from the header/types.
 - **Defaults are externalised, not generated in code.** Anything that

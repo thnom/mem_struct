@@ -89,7 +89,19 @@ automatically (debounced, current selection preserved).
 
 Export structs from Ghidra (`struct Player { ... };`) and save them as
 a `.h` file, either as `data/Player.h` or loaded at runtime via
-**File → Load C Header…**. Field types map to big-endian interpretations:
+**File → Load C Header…**.
+
+Going the other way — getting types *into* Ghidra so you can edit them
+there — **File → Export C Header (for Ghidra)…** writes the loaded
+structs back out as a C header (standard Ghidra type names, gaps as
+explicit `undefined` padding, offsets preserved). In Ghidra, import
+it with **File → Parse C Source…** (older versions: Data Type Manager
+toolbar → Import ▸ C Header), picking the file as the source file.
+Edit the struct in the Data Type Manager, then re-export from Ghidra
+(right-click the type → Copy as C, or export the header) over
+`data/Player.h`; mem_struct hot-reloads it. Note Ghidra's C parser
+needs a “pointer” size matching your target (4 bytes here) — check
+its Parse Configuration if pointers come out 8 bytes. Field types map to big-endian interpretations:
 `byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
 `double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
 
@@ -143,8 +155,8 @@ Everything else is in the native menu bar at the top of the screen
 
 - **File** — Open/New Project JSON (opens `data/project.json` in your
   editor; boilerplate is created if missing), Load Structs JSON…,
-  Load C Header…, Load Project JSON…, Reload Defaults, Load RAM
-  Dump….
+  Load C Header…, Export C Header (for Ghidra)…, Load Project JSON…,
+  Reload Defaults, Load RAM Dump….
 - **View** — Raw Gaps (show/hide `[RAW]` rows; also the “Raw gaps” checkbox in the record header), Hex View (raw field
   bytes instead of pretty values), pane/datasheet toggles, and the
   inspector byte order: Big-/Little-Endian.

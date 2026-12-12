@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from mem_struct.cheader import parse_c_header
+from mem_struct.cheader_export import structs_map_to_c_header
 from mem_struct.dump import build_entries, record_tsv_lines
 from mem_struct.formatting import DEREF_FORMATS, field_label, field_rule
 from mem_struct.inspector import inspect_bytes
@@ -274,6 +275,7 @@ class MemStructFormApp(QMainWindow):
         file_menu.addSeparator()
         act(file_menu, "Load Structs JSON\u2026", self.load_structs_json)
         act(file_menu, "Load C Header\u2026", self.load_c_header)
+        act(file_menu, "Export C Header (for Ghidra)\u2026", self.export_c_header)
         act(file_menu, "Load Project JSON\u2026", self.load_project_json)
         act(
             file_menu,
@@ -1706,6 +1708,33 @@ class MemStructFormApp(QMainWindow):
             f"Loaded {len(self.project.structs_map)} structs from {Path(path_str).name}"
         )
         self._render_all(rebuild_table=True)
+
+    def export_c_header(self) -> None:
+        """Write loaded structs as a Ghidra-parseable C header.
+
+        Import it in Ghidra via File > Parse C Source... (or Data
+        Type Manager > Import > C Header), edit the types there,
+        then re-export (Copy as C) back over data/Player.h -- the
+        app hot-reloads it. Suggeting that path as the default
+        filename keeps the round-trip a two-click affair.
+        """
+        if not self.project.structs_map:
+            self.status_label.setText("No structs loaded to export")
+            return
+        default = str(DEFAULT_STRUCT_HEADER)
+        path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export C Header for Ghidra",
+            default,
+            "C Header (*.h);;All (*)",
+        )
+        if not path_str:
+            return
+        Path(path_str).write_text(structs_map_to_c_header(self.project.structs_map))
+        self.status_label.setText(
+            f"Exported {len(self.project.structs_map)} structs to "
+            f"{Path(path_str).name} -- Ghidra: File > Parse C Source..."
+        )
 
     def _project_boilerplate(self) -> str:
         """Template for a fresh project.json: the shipped example if

@@ -142,18 +142,16 @@ def test_odd_length_selection_anchors_widest_type_on_tail() -> None:
 
 
 def test_ignored_bytes_note_flags_truncation() -> None:
-    from mem_struct.inspector import ignored_bytes_for, ignored_bytes_note
+    from mem_struct.inspector import has_partial_rows, ignored_bytes_for, ignored_bytes_note
 
     # Exact widths: nothing ignored, no note.
     for hexd in ("05", "0008", "00084038", "1805003e003e0477"):
         assert ignored_bytes_note(bytes.fromhex(hexd)) == ""
-        assert ignored_bytes_for("u16", bytes.fromhex(hexd)) in (
-            "",
-            ignored_bytes_for("u16", bytes.fromhex(hexd)),
-        )
-    # 3 bytes: the user's 00 08 40 case.
+        assert not has_partial_rows(bytes.fromhex(hexd))
+    assert has_partial_rows(bytes.fromhex("000840"))
+    # 3 bytes: the user's 00 08 40 case -> short hint only, details in tooltips.
     note = ignored_bytes_note(bytes.fromhex("000840"))
-    assert "bytes 1..2 ignored" in note and "bytes 0..0 ignored" in note
+    assert note == "italic = partial read \u2014 hover a value for details"
     assert ignored_bytes_for("u16", bytes.fromhex("000840")) == (
         "Reads the last 2 byte(s) (08 40); bytes 0..0 (00) ignored."
     )

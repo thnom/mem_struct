@@ -323,12 +323,18 @@ class InspectorPane(QGroupBox):
             elif available and data:
                 note = ignored_bytes_for(label, data)
                 if note:
+                    # Partial read: italic signals "not the whole
+                    # selection"; the detail lives in the tooltip.
+                    font = value_item.font()
+                    font.setItalic(True)
+                    value_item.setFont(font)
                     value_item.setToolTip(note)
             self.table.setItem(r, pair * 2, label_item)
             self.table.setItem(r, pair * 2 + 1, value_item)
         for col in (0, 2):
             self.table.resizeColumnToContents(col)
         self._ignored_lbl.setText(ignored_bytes_note(data) if data else "")
+        self._ignored_lbl.setVisible(bool(data) and ignored_bytes_note(data) != "")
 
     # -- copy --------------------------------------------------------------
 

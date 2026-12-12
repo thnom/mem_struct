@@ -256,14 +256,14 @@ def test_long_range_wraps_compactly_left_aligned(app: QApplication) -> None:
 
 
 def test_partial_read_flagged_in_tooltip_and_note(app: QApplication) -> None:
-    """00 08 40: u16 tooltip names the skipped byte; note line appears."""
+    """00 08 40: partial values are italic with a tooltip; short hint shown."""
     pane = make_pane()
     pane.set_data("gap", 0x80000010, bytes.fromhex("00084038"))
     pane._anchor = 0
     pane._shift_held = lambda: True  # type: ignore[method-assign]
     pane._on_cell_clicked(2)  # select 00 08 40
-    assert pane._ignored_lbl.text() != ""
-    assert "ignored" in pane._ignored_lbl.text()
+    assert pane._ignored_lbl.isVisible()
+    assert pane._ignored_lbl.text() == "italic = partial read \u2014 hover a value for details"
     cell = None
     for r in range(pane.table.rowCount()):
         for c0 in (0, 2):
@@ -272,7 +272,8 @@ def test_partial_read_flagged_in_tooltip_and_note(app: QApplication) -> None:
                 cell = pane.table.item(r, c0 + 1)
     assert cell is not None and cell.text() == "2112"
     assert "08 40" in cell.toolTip() and "bytes 0..0 (00) ignored" in cell.toolTip()
-    # Exact-width selection: no note, no tooltip on u16.
+    assert cell.font().italic()
+    # Exact-width selection: no note (hidden), no italic/tooltip on u16.
     pane._on_cell_clicked(1)
-    assert pane._ignored_lbl.text() == ""
+    assert pane._ignored_lbl.text() == "" and not pane._ignored_lbl.isVisible()
     pane.close()

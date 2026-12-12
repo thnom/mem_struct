@@ -57,31 +57,23 @@ _PARTIAL_TYPES = {
 }
 
 
-def ignored_bytes_note(data: bytes) -> str:
-    """One-line explanation when a selection is longer than a type.
+def has_partial_rows(data: bytes) -> bool:
+    """True when some available type covers only part of ``data``.
 
-    Returns "" at exact widths (1/2/4/8 bytes). Otherwise it names
-    the bytes each family drops, e.g. for 3 bytes ``00 08 40``:
-    u8 reads the first byte, u16 the last two, and the first byte is
-    unused by the wide types -- flagging the implicit truncation
-    instead of leaving it silent (the ``00 08 40`` -> u16=8 trap).
+    At exact widths (1/2/4/8 bytes) nothing is partial; otherwise
+    (e.g. 3 bytes ``00 08 40``) u8 reads byte 0 and u16 the last two,
+    so both are flagged in the UI (italic + tooltip; see
+    :func:`ignored_bytes_for`) instead of truncating silently.
     """
-    n = len(data)
-    if n in (0, 1, 2, 4, 8):
-        return ""
-    parts = []
-    if n > 1:
-        parts.append(f"u8/i8/char read byte 0 only; bytes 1..{n - 1} ignored")
-    if n > 2:
-        parts.append(f"u16/i16 read bytes {n - 2}..{n - 1}; bytes 0..{n - 3} ignored")
-    if n > 4:
-        parts.append(
-            f"u32/i32/float/ptr read the last 4 bytes; bytes 0..{n - 5} ignored"
-        )
-    if n > 8:
-        parts.append(f"u64/i64/double read the last 8 bytes; bytes 0..{n - 9} ignored")
+    return len(data) not in (0, 1, 2, 4, 8)
+
+
+def ignored_bytes_note(data: bytes) -> str:
+    """Short hint shown under the table when :func:`has_partial_rows`."""
     return (
-        "Partial read: " + "; ".join(parts) + " (str16/ascii use the whole selection)."
+        "italic = partial read — hover a value for details"
+        if has_partial_rows(data)
+        else ""
     )
 
 

@@ -6,16 +6,27 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -96,13 +107,13 @@ class MemStructFormApp(QMainWindow):
         self.record_idx: int = 0
         self.selected_field_name: Optional[str] = None
         self._syncing_selection: bool = False
-        self._view_mode: str = "list"  # "list" or "grid"
+        self._view_mode: str = "grid"  # "list" or "grid" (grid is the default)
         self._header_expanded: bool = False  # record-details header starts collapsed
         self._form_signature: Optional[Tuple[Any, ...]] = None
         self._form_entries: List[Tuple[str, Any]] = []
         self._list_signature: Optional[Tuple[Any, ...]] = None
         self._form_rows: List[Tuple[str, Any, QPushButton]] = []
-        self._grid_rows: List[Tuple[str, Any, QPushButton]] = []
+        self._grid_rows: List[Tuple[str, Any, Any]] = []  # (kind, payload, value item)
         self._connected_buttons: set = set()
 
         self.project: Project
@@ -328,8 +339,8 @@ class MemStructFormApp(QMainWindow):
         for b in (self.btn_view_list, self.btn_view_grid):
             b.setCheckable(True)
             b.setFixedSize(28, 24)
-        self.btn_view_list.setChecked(True)
-        self.btn_view_grid.setChecked(False)
+        self.btn_view_list.setChecked(False)
+        self.btn_view_grid.setChecked(True)
         self.btn_view_list.clicked.connect(lambda: self._set_view_mode("list"))
         self.btn_view_grid.clicked.connect(lambda: self._set_view_mode("grid"))
         header_bar.addWidget(self.btn_view_list)
@@ -361,23 +372,30 @@ class MemStructFormApp(QMainWindow):
         self.fields_widget = QWidget()
         self.fields_form_layout = QFormLayout(self.fields_widget)
         self.scroll.setWidget(self.fields_widget)
+        self.scroll.hide()  # grid is the default view; list is opt-in
         form_outer.addWidget(self.scroll, stretch=1)
 
-        # Grid view: label/value pairs side by side (Football Manager style).
-        # Cols: [Label, Value, Label, Value, ...] — all Label cols share the
-        # same minimum width, all Value cols stretch equally.
-        self.grid_widget = QWidget()
-        self.grid_widget.hide()
-        self.grid_layout = QGridLayout(self.grid_widget)
-        self.grid_layout.setContentsMargins(8, 8, 8, 8)
-        self.grid_layout.setSpacing(10)
-        # Grid scrolls when rows exceed pane height, instead of clipping.
-        self.grid_scroll = QScrollArea()
-        self.grid_scroll.setWidgetResizable(True)
-        self.grid_scroll.setWidget(self.grid_widget)
-        self.grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.grid_scroll.hide()
-        form_outer.addWidget(self.grid_scroll, stretch=1)
+        # Grid view: a compact table of label/value pairs side by side
+        # (Football Manager style). Cols: [Label, Value, Label, Value] —
+        # both Label columns share one width, both Value columns stretch.
+        # Dense 22px rows with no cell padding keep ~30 fields on screen.
+        self.grid_table = QTableWidget()
+        self.grid_table.setObjectName("gridTable")
+        self.grid_table.setColumnCount(4)
+        self.grid_table.setHorizontalHeaderLabels(
+            ["Description", "Value", "Description", "Value"]
+        )
+        self.grid_table.horizontalHeader().setVisible(False)
+        self.grid_table.verticalHeader().setVisible(False)
+        self.grid_table.verticalHeader().setDefaultSectionSize(22)
+        self.grid_table.setShowGrid(False)
+        self.grid_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.grid_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.grid_table.setStyleSheet("QTableWidget { border: none; }")
+        self.grid_table.itemClicked.connect(self._on_grid_item_clicked)
+        self.grid_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.grid_table.customContextMenuRequested.connect(self._grid_context_menu)
+        form_outer.addWidget(self.grid_table, stretch=1)
 
         v_split.addWidget(form_container)
         return form_outer
@@ -562,10 +580,105 @@ class MemStructFormApp(QMainWindow):
         self._view_mode = mode
         self.btn_view_list.setChecked(mode == "list")
         self.btn_view_grid.setChecked(mode == "grid")
-        # List view lives in a QScrollArea; grid view is shown directly.
+        # List view lives in a QScrollArea; grid is a QTableWidget shown directly.
         self.scroll.setVisible(mode == "list")
-        self.grid_scroll.setVisible(mode == "grid")
+        self.grid_table.setVisible(mode == "grid")
         self._render_form_only()
+
+    def _grid_value(
+        self, fmt_map: Dict[str, Any], kind: str, payload: Any, chunk: bytes
+    ) -> Tuple[str, str, str]:
+        """(label, pretty value, field hex) for one grid entry."""
+        if kind == "raw":
+            start_o, end_o, label = payload
+            return (
+                label,
+                f"[RAW]  {chunk[start_o:end_o].hex(' ')}",
+                chunk[start_o:end_o].hex(" "),
+            )
+        f_name = payload["name"]
+        f_off = int(payload["offset"])
+        f_type = payload["type"]
+        size, code = BE_TYPES[f_type]
+        rule = field_rule(fmt_map, f_name)
+        label = field_label(fmt_map, f_name)
+        if f_off + size > len(chunk):
+            return label, "<oob>", ""
+        raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
+        val_str = self.project.image.format_field_value(raw_val, f_type, rule, f_name)
+        if len(val_str) > 48:
+            val_str = val_str[:45] + "..."
+        if self.show_hex_chk.isChecked():
+            field_hex = chunk[f_off : f_off + size].hex(" ")
+            return label, f"{field_hex}  (+0x{f_off:02x})", field_hex
+        return label, val_str, chunk[f_off : f_off + size].hex(" ")
+
+    def _grid_label_item(self, text: str, max_lab: int) -> QTableWidgetItem:
+        item = QTableWidgetItem(text)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        item.setTextAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        return item
+
+    def _grid_value_item(
+        self, val_str: str, font: QFont, selected: bool, is_raw: bool
+    ) -> QTableWidgetItem:
+        item = QTableWidgetItem(val_str)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        item.setFont(font)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
+        item.setToolTip(val_str)
+        if selected:
+            item.setBackground(QBrush(Qt.GlobalColor.darkBlue))
+            item.setForeground(QBrush(Qt.GlobalColor.white))
+        elif is_raw:
+            item.setForeground(QBrush(Qt.GlobalColor.gray))
+        return item
+
+    def _on_grid_item_clicked(self, item: QTableWidgetItem) -> None:
+        """Value-cell click in the grid table: same as a list field click."""
+        row, col = item.row(), item.column()
+        if col % 2 == 0:  # label cells are inert
+            return
+        idx = row * 2 + col // 2
+        if idx >= len(self._grid_rows):
+            return
+        kind, payload, _item = self._grid_rows[idx]
+        if kind == "raw":
+            _s, _e, rawlabel = payload
+            self._focus_hex(
+                rawlabel,
+                self._row_elem_addr() + _s,
+                item.data(Qt.ItemDataRole.UserRole) or "",
+            )
+            return
+        self._on_field_clicked(
+            payload["name"],
+            field_label(self._current_fmt_map(), payload["name"]),
+            self._row_elem_addr() + int(payload["offset"]),
+            item.data(Qt.ItemDataRole.UserRole) or "",
+            item.text(),
+        )
+
+    def _current_fmt_map(self) -> Dict[str, Any]:
+        if not self.project.groups:
+            return {}
+        st_name = self.project.groups[self.active_group_idx]["struct"]
+        return self.project.cfg.get("formats", {}).get(st_name, {})
+
+    def _grid_context_menu(self, pos) -> None:
+        """Right-click on a grid value cell opens the field context menu."""
+        item = self.grid_table.itemAt(pos)
+        if item is None or item.column() % 2 == 0:
+            return
+        idx = item.row() * 2 + item.column() // 2
+        if idx >= len(self._grid_rows):
+            return
+        kind, payload, _item = self._grid_rows[idx]
+        self._field_context_menu(
+            kind, payload, self.grid_table.viewport().mapToGlobal(pos)
+        )
 
     def _render_list_view(self, fmt_map) -> None:
         """Build list-view widgets once per signature; values are set by
@@ -615,104 +728,48 @@ class MemStructFormApp(QMainWindow):
                 self._form_rows.append(("field", payload, btn))
 
     def _render_grid_view(self, fmt_map, chunk, elem_addr) -> None:
-        while self.grid_layout.count():
-            item = self.grid_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        """Compact table: two label/value pairs per dense 22px row.
 
+        Both Description columns get the widest label's width; both Value
+        columns stretch equally. Value cells keep their field's payload in
+        _grid_rows so clicks/context menus behave like the list view.
+        """
         self._grid_rows = []
-
+        font = QFont("Monospace", 10)
+        computed = []
         fm = self.fontMetrics()
-        computed: List[tuple] = []
         max_label_width = 0
         for kind, payload in self._form_entries:
-            if kind == "raw":
-                label = payload[2]
-                start_o, end_o, _ = payload
-                val_str = f"[RAW]  {chunk[start_o:end_o].hex(' ')}"
-                field_hex = chunk[start_o:end_o].hex(" ")
-            else:
-                f_name = payload["name"]
-                f_off = int(payload["offset"])
-                f_type = payload["type"]
-                size, code = BE_TYPES[f_type]
-                rule = field_rule(fmt_map, f_name)
-                label = field_label(fmt_map, f_name)
-
-                if f_off + size > len(chunk):
-                    val_str = "<oob>"
-                    field_hex = ""
-                else:
-                    raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
-                    val_str = self.project.image.format_field_value(
-                        raw_val, f_type, rule, f_name
-                    )
-                    if len(val_str) > 48:
-                        val_str = val_str[:45] + "..."
-                    field_hex = chunk[f_off : f_off + size].hex(" ")
-
-            label_w = fm.horizontalAdvance(f"{label}: ") + 24
-            max_label_width = max(max_label_width, label_w)
+            label, val_str, field_hex = self._grid_value(fmt_map, kind, payload, chunk)
+            max_label_width = max(
+                max_label_width, fm.horizontalAdvance(f"{label}: ") + 16
+            )
             computed.append((kind, payload, label, val_str, field_hex))
+        max_lab = max(max_label_width, 120)
 
         n_pairs = 2
-        cols = n_pairs * 2
-        max_lab = max(max_label_width, 120)
-        for c in range(0, cols, 2):
-            self.grid_layout.setColumnMinimumWidth(c, max_lab)
-            self.grid_layout.setColumnStretch(c, 0)
-        for c in range(1, cols, 2):
-            self.grid_layout.setColumnStretch(c, 1)
-
-        for i, (kind, payload, label, val_str, field_hex) in enumerate(computed):
-            row, pair = divmod(i, n_pairs)
-            lcol, vcol = pair * 2, pair * 2 + 1
-            lbl = QLabel(f"{label}:")
-            lbl.setMinimumWidth(max_lab)
-            lbl.setAlignment(
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            )
-            btn = QPushButton(val_str)
-            btn.setFixedHeight(32)
-            btn.setStyleSheet(
-                "text-align: left; font-family: monospace; padding: 2px 6px;"
-            )
-            btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            btn.customContextMenuRequested.connect(
-                lambda pos, k=kind, p=payload, b=btn: self._field_context_menu(
-                    k, p, b.mapToGlobal(pos)
+        rows = (len(computed) + n_pairs - 1) // n_pairs if computed else 0
+        if rows:
+            self.grid_table.setRowCount(rows)
+            for c in range(0, 4, 2):
+                self.grid_table.setColumnWidth(c, max_lab)
+            for c in (1, 3):
+                self.grid_table.horizontalHeader().setSectionResizeMode(
+                    c, QHeaderView.ResizeMode.Stretch
                 )
-            )
-            if kind == "raw":
-                _s, _e, rawlabel = payload
-                addr = elem_addr + _s
-                btn.clicked.connect(
-                    lambda _c=False, lb=rawlabel, ad=addr, hx=field_hex: (
-                        self._focus_hex(lb, ad, hx)
-                    )
+            for i, (kind, payload, label, val_str, field_hex) in enumerate(computed):
+                row, pair = divmod(i, n_pairs)
+                lcol, vcol = pair * 2, pair * 2 + 1
+                self.grid_table.setItem(
+                    row, lcol, self._grid_label_item(f"{label}:", max_lab)
                 )
-            else:
-                is_sel = self.selected_field_name == payload["name"]
-                if is_sel:
-                    btn.setStyleSheet(
-                        "text-align: left; font-family: monospace; padding: 2px 6px; "
-                        "background-color: #1f3a5f; color: #ffffff;"
-                    )
-                btn.clicked.connect(
-                    lambda _c=False, p=payload, v=val_str, hx=field_hex: (
-                        self._on_field_clicked(
-                            p["name"],
-                            field_label(fmt_map, p["name"]),
-                            elem_addr + int(p["offset"]),
-                            hx,
-                            v,
-                        )
-                    )
-                )
-            self.grid_layout.addWidget(lbl, row, lcol)
-            self.grid_layout.addWidget(btn, row, vcol)
-            self._grid_rows.append((kind, payload, btn))
+                is_sel = kind == "field" and self.selected_field_name == payload["name"]
+                vitem = self._grid_value_item(val_str, font, is_sel, kind == "raw")
+                vitem.setData(Qt.ItemDataRole.UserRole, field_hex)
+                self.grid_table.setItem(row, vcol, vitem)
+                self._grid_rows.append((kind, payload, vitem))
+        else:
+            self.grid_table.setRowCount(0)
 
     def _render_form_only(self) -> None:
         if not self.project.groups:

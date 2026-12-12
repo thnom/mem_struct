@@ -90,7 +90,7 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert field_label({}, "p_history") == "History"
     payload = next(
         pay
-        for kind, pay, _b in window._form_rows
+        for kind, pay, _item in window._grid_rows
         if kind == "field" and pay["name"] == "p_history"
     )
     target = window._pointer_target("field", payload)
@@ -102,20 +102,21 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
         for c in range(window.datasheet.columnCount())
     ]
     assert "History" in headers
-    # Grid view: label/value pairs side by side, consistent column widths.
-    window._set_view_mode("grid")
-    app.processEvents()
-    assert window.grid_scroll.isVisible() and not window.scroll.isVisible()
-    assert window.grid_layout.columnCount() == 4
-    label_widths = {window.grid_layout.columnMinimumWidth(c) for c in (0, 2)}
-    assert len(label_widths) == 1 and label_widths.pop() >= 120
-    assert window.grid_layout.columnStretch(1) == 1
-    assert window.grid_layout.columnStretch(3) == 1
+    # Grid view is the default: compact table, label/value pairs side by
+    # side, consistent column widths, dense row height.
+    assert window._view_mode == "grid"
+    assert window.btn_view_grid.isChecked() and not window.btn_view_list.isChecked()
+    assert window.grid_table.isVisible() and not window.scroll.isVisible()
+    assert window.grid_table.columnCount() == 4
+    assert window.grid_table.columnWidth(0) == window.grid_table.columnWidth(2)
+    assert window.grid_table.columnWidth(0) >= 120
+    assert window.grid_table.verticalHeader().defaultSectionSize() <= 24
     entry_count = len(window._form_entries)
-    assert window.grid_layout.rowCount() == (entry_count + 1) // 2
+    assert window.grid_table.rowCount() == (entry_count + 1) // 2
     window._set_view_mode("list")
     app.processEvents()
-    assert window.scroll.isVisible() and not window.grid_scroll.isVisible()
+    assert window.scroll.isVisible() and not window.grid_table.isVisible()
+    assert len(window._form_rows) == entry_count
     # Navigation re-renders without the PySide6 disconnect warning.
     window._go_to_record(1)
     app.processEvents()

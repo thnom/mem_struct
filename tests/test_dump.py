@@ -123,6 +123,32 @@ def test_record_tsv_lines() -> None:
     assert "74 (6'2\")" in row
 
 
+def test_sort_key_value_pointer_fields_sort_by_display() -> None:
+    image = make_image()
+    # Deref-format ptr -> sorts by the string it points at, not the address.
+    assert image.sort_key_value(BASE + 0x1400, "ptr", {"fmt": "str16be"}) == "Jeremy"
+    # College-style chain (deref [0] to a string-table entry) too.
+    assert (
+        image.sort_key_value(BASE + 0x1800, "ptr", {"fmt": "str16be", "deref": [0]})
+        == "Washington State"
+    )
+    # NULL deref pointers and OOB targets sort last via the marker.
+    assert image.sort_key_value(0, "ptr", {"fmt": "str16be"}) == "NULL"
+    assert image.sort_key_value(BASE + 0x99999, "ptr", {"fmt": "str16be"}) == "<oob>"
+    # Plain address pointers (no deref fmt) still sort by address.
+    assert image.sort_key_value(BASE + 0x1400, "ptr", {}, "first_name") == (
+        BASE + 0x1400
+    )
+    # ref fields sort by their preview text when there is one.
+    disp = image.format_field_value(BASE + 0x1A00, "ptr", {}, "p_history")
+    assert (
+        image.sort_key_value(BASE + 0x1A00, "ptr", {}, "p_history", disp)
+        == (disp.split(" -> ", 1)[1])
+    )
+    # Non-pointers pass through untouched (numeric sorting downstream).
+    assert image.sort_key_value(25, "u8", {"base_value": 150}) == 25
+
+
 def test_pointer_name_defaults_to_ref_preview() -> None:
     image = make_image()
     # No formats rule: p_history follows the ref default, first_name

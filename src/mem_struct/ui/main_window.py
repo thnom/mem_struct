@@ -1842,15 +1842,18 @@ class MemStructFormApp(QMainWindow):
                                         f">{code}", chunk, f_off
                                     )[0]
                                     rule = field_rule(fmt_map, f_name)
-                                    row_vals.append(
-                                        self.project.image.format_field_value(
-                                            raw_val, f_type, rule, f_name
-                                        )
+                                    display = self.project.image.format_field_value(
+                                        raw_val, f_type, rule, f_name
                                     )
+                                    row_vals.append(display)
+                                    # Pointer fields whose display is a
+                                    # dereferenced string (first_name ->
+                                    # str16be) must sort by that string,
+                                    # not by the raw pointer address.
                                     raw_keys.append(
-                                        raw_val
-                                        if f_type not in ("ptr", "ptr64")
-                                        else int(raw_val)
+                                        self.project.image.sort_key_value(
+                                            raw_val, f_type, rule, f_name, display
+                                        )
                                     )
 
                     for c_idx, text in enumerate(row_vals):

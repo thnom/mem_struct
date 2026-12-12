@@ -675,3 +675,76 @@ def test_datasheet_sort_keeps_array_index(app: QApplication, tmp_path: Path) -> 
     app.processEvents()
     assert window._datasheet_order == [0, 1, 2] and vheader() == ["0", "1", "2"]
     window.close()
+
+
+def test_datasheet_sort_pointer_string_column(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """first_name is a ptr to a str16be: sort by the string, not the address."""
+    import json as _json
+    import struct as _struct
+
+    import mem_struct.ui.main_window as mw
+
+    dump = tmp_path / "dump.raw"
+    data = bytearray(0x2000)
+    str16 = lambda text: text.encode("utf-16-be") + b"\x00\x00"  # noqa: E731
+    # Addresses in reverse alphabetical order, so address-sorting and
+    # name-sorting disagree: rec0=Zoe@low, rec1=Alice@high, rec2=Manny@mid.
+    names = [(0x1000, "Zoe"), (0x1400, "Alice"), (0x1200, "Manny")]
+    for i, (off, name) in enumerate(names):
+        _struct.pack_into(">I", data, 0x10 + i * 0x54, 0x80000000 + off)
+        data[off : off + 64] = str16(name).ljust(64, b"\x00")
+    dump.write_bytes(bytes(data))
+    cfg = {
+        "mem_base": "0x80000000",
+        "dump_path": str(dump),
+        "groups": [
+            {
+                "category": "T",
+                "title": "A<Player>[3]",
+                "struct": "Player",
+                "base_addr": "0x80000000",
+                "count": 3,
+                "stride": "0x54",
+            }
+        ],
+        "formats": {"Player": {"first_name": {"fmt": "str16be"}}},
+    }
+    (tmp_path / "project.json").write_text(_json.dumps(cfg))
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    window.show()
+    app.processEvents()
+
+    cols = [
+        window.datasheet.horizontalHeaderItem(c).text()
+        for c in range(window.datasheet.columnCount())
+    ]
+    name_col = cols.index("First name")
+    assert [window.datasheet.item(r, name_col).text() for r in range(3)] == [
+        "Zoe",
+        "Alice",
+        "Manny",
+    ]
+    window._on_datasheet_header_clicked(name_col)
+    app.processEvents()
+    # By string: Alice(1), Manny(2), Zoe(0) -- NOT by address (0, 2, 1).
+    assert window._datasheet_order == [1, 2, 0]
+    assert [window.datasheet.item(r, name_col).text() for r in range(3)] == [
+        "Alice",
+        "Manny",
+        "Zoe",
+    ]
+    # Descending reverses names; third click restores array order.
+    window._on_datasheet_header_clicked(name_col)
+    app.processEvents()
+    assert window._datasheet_order == [0, 2, 1]
+    window._on_datasheet_header_clicked(name_col)
+    app.processEvents()
+    assert window._datasheet_order == [0, 1, 2]
+    window.close()

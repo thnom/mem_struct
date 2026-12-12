@@ -120,6 +120,55 @@ class MemoryImage:
         extras = _derived_extras(value, rule.get("also"))
         return f"{primary} ({', '.join(extras)})" if extras else primary
 
+    def sort_key_value(
+        self,
+        raw_val: Any,
+        f_type: str,
+        rule: Dict[str, Any],
+        field_name: str = "",
+        display_text: str = "",
+    ) -> Any:
+        """Sortable value for a field: what the user sees, not raw bits.
+
+        Pointer fields whose display dereferences to a string (e.g.
+            ``first_name`` ptr -> str16be) sort by that string, returned
+            here as a str. Deref-format pointers with a NULL/OOB/empty
+            target return ``"<oob>"`` so they always sort last, matching
+            the missing-value rank in datasheet_sort. Plain address/ref
+            pointers keep sorting by address -- but a ``ref`` field whose
+            target previews as text sorts by the preview's text part.
+            Non-pointers return the raw numeric value (ints/bytes/floats
+            downstream turn into numeric/byte keys as before).
+        """
+        if f_type not in ("ptr", "ptr64"):
+            return raw_val
+        fmt = rule.get("fmt") or default_fmt_for_type(f_type, field_name)
+        deref = rule.get("deref") or []
+        ptr = int(raw_val)
+        if ptr == 0:
+            return "NULL" if fmt in DEREF_FORMATS or deref else ptr
+        target = self.deref_chain(ptr, deref) if deref else ptr
+        if target is None:
+            return "<oob>" if fmt in DEREF_FORMATS or deref else ptr
+        if fmt in DEREF_FORMATS:
+            text = self.read_cstring(target, fmt, int(rule.get("max_len", 64)))
+            if text is None:
+                return "<oob>"
+            # Empty string target: display is "0x… <empty>"; keep it
+            # last-ish by returning the marker the display carries.
+            return text if text else "<oob>"
+        if fmt in REF_FORMATS:
+            # Display is "0xADDR -> preview". Sort by the preview when
+            # present (usually a hex blob or a string), else address.
+            if " -> " in display_text:
+                preview = display_text.split(" -> ", 1)[1]
+                if preview and preview != "<oob>":
+                    return preview
+            if display_text.endswith("<oob>"):
+                return "<oob>"
+            return ptr
+        return target
+
     def _format_pointer(
         self,
         ptr: int,

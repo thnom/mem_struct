@@ -163,8 +163,10 @@ The window has three areas:
 - **Datasheet** (bottom, collapsible via **View → Datasheet**) — all
   records in the group as a table; select a row to load that record.
   Click a column header to sort (again for descending, again to
-  restore array order) — the row numbers always show the true
-  array index, wherever a record sorts.
+  restore array order) — sorting is by the displayed value, so
+  pointer-to-string fields (first name, surname, college) sort by
+  the string, not the address. The row numbers always show the
+  true array index, wherever a record sorts.
   Zero-based, C-style indexing.
 
 Everything else is in the native menu bar at the top of the screen

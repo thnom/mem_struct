@@ -23,7 +23,7 @@ def sort_key_for(value_text: str, raw_key: Optional[Any]) -> Key:
     for numeric/address columns, bytes for raw-hex columns, or None
     to derive from the display text (numbers, 0x-prefixed hex).
     """
-    if value_text == MISSING:
+    if value_text == MISSING or raw_key == MISSING or value_text.endswith(MISSING):
         return (2, (9, 0.0, ""))
     candidate = raw_key if raw_key is not None else _parse_text_number(value_text)
     if isinstance(candidate, bool):  # guard: bool is an int subclass

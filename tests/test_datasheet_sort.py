@@ -43,6 +43,13 @@ def test_text_case_insensitive_and_oob_last() -> None:
     assert sort_rows(rows, 0, descending=True)[-1][0][0] == "<oob>"
 
 
+def test_oob_marker_raw_key_sorts_last() -> None:
+    # Pointer-to-string fields hand "<oob>" as the raw key for bad targets.
+    assert key("0x80099999 <oob>", "<oob>")[0] == 2
+    assert key("0x80017000 <empty>", "<oob>")[0] == 2
+    assert key("Alice", "Alice")[0] == 0
+
+
 def test_stable_for_equal_keys() -> None:
     rows = [[("a", key("x", 1))], [("b", key("y", 1))], [("c", key("z", 1))]]
     assert [r[0][0] for r in sort_rows(rows, 0)] == ["a", "b", "c"]

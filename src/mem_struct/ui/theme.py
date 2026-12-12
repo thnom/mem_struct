@@ -4,10 +4,10 @@ from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import QWidget
 
 # Selection highlight (grid value cells, list buttons, inspector byte
-# cells, Memory Groups tree, datasheet). Yellow reads clearly against
-# both plain and alternating-shaded rows and against the grey [RAW]
-# text; kept on black text for contrast.
-SELECT_BG = "#f5c518"
+# cells, Memory Groups tree, datasheet). Muted yellow (#ccc295) reads
+# clearly against both plain and alternating-shaded rows and against
+# the grey [RAW] text; kept on black text for contrast.
+SELECT_BG = "#ccc295"
 SELECT_FG = "#000000"
 SELECT_BG_QCOLOR = QColor(SELECT_BG)
 SELECT_FG_QCOLOR = QColor(SELECT_FG)

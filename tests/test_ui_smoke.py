@@ -368,6 +368,7 @@ def test_all_selections_are_yellow(app: QApplication, tmp_path: Path) -> None:
     import mem_struct.ui.main_window as mw
     from mem_struct.ui.theme import SELECT_BG, SELECT_FG
 
+    assert SELECT_BG == "#ccc295"
     seed_project(tmp_path)
     original = mw.DEFAULT_PROJECT
     mw.DEFAULT_PROJECT = tmp_path / "project.json"

@@ -158,6 +158,56 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert window.scroll.isVisible() and not window.grid_table.isVisible()
     assert len(window._form_rows) == entry_count
+    # Selection is yellow now (not blue), for fields AND [RAW] gaps:
+    # clicking a raw gap highlights it (previously _focus_hex cleared
+    # the selection, so gaps never highlighted).
+    import mem_struct.ui.main_window as _mw
+
+    window._set_view_mode("grid")
+    app.processEvents()
+
+    # NOTE: re-rendering replaces grid items, so always re-fetch them
+    # from the table instead of holding references across clicks.
+    def _live_item(kind_want, pred):
+        for k2, pay2, _it in list(window._grid_rows):
+            if k2 == kind_want and pred(pay2):
+                return pay2, window.grid_table.item(_it.row(), _it.column())
+        raise AssertionError("entry not found")
+
+    raw_pay0 = next(pay for k, pay, _i in window._grid_rows if k == "raw")
+    _pay, raw_item = _live_item("raw", lambda p: p[0] == raw_pay0[0])
+    window._on_grid_item_clicked(raw_item)
+    app.processEvents()
+    assert window._selected_key == f"raw:{raw_pay0[0]}:{raw_pay0[1]}"
+    _pay, raw_item = _live_item("raw", lambda p: p[0] == raw_pay0[0])
+    assert raw_item.background().color().name() == _mw.SELECT_BG.lower()
+    assert raw_item.foreground().color().name() == _mw.SELECT_FG.lower()
+    # Only that gap is selected; other raw gaps are not yellow.
+    for k2, pay2, it2 in list(window._grid_rows):
+        if k2 == "raw" and pay2[0] != raw_pay0[0]:
+            live = window.grid_table.item(it2.row(), it2.column())
+            assert live.background().color().name() != _mw.SELECT_BG.lower()
+    # Clicking a field moves the yellow highlight to the field.
+    f_name0 = next(pay["name"] for k, pay, _i in window._grid_rows if k == "field")
+    _pay, f_item = _live_item("field", lambda p: p["name"] == f_name0)
+    window._on_grid_item_clicked(f_item)
+    app.processEvents()
+    assert window._selected_key == f"field:{f_name0}"
+    _pay, f_item = _live_item("field", lambda p: p["name"] == f_name0)
+    assert f_item.background().color().name() == _mw.SELECT_BG.lower()
+    _pay, raw_item = _live_item("raw", lambda p: p[0] == raw_pay0[0])
+    assert raw_item.background().color().name() != _mw.SELECT_BG.lower()
+    # List view: selected raw button carries the yellow stylesheet too.
+    window._set_view_mode("list")
+    app.processEvents()
+    _rk, r_pay, _r_btn = next(x for x in window._form_rows if x[0] == "raw")
+    _rk, r_pay, r_btn = next(x for x in window._form_rows if x[0] == "raw")
+    window._select_raw(r_pay[0], r_pay[1], r_pay[2], 0x80000004, "00")
+    app.processEvents()
+    _rk, r_pay, r_btn = next(x for x in window._form_rows if x[0] == "raw")
+    assert _mw.SELECT_BG in r_btn.styleSheet()
+    window._set_view_mode("grid")
+    app.processEvents()
     # No top toolbar and nothing but text in the bottom strip: the
     # Load actions / Hex view live in the native macOS menu bar
     # (top of screen, outside the window on macOS).
@@ -179,6 +229,10 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert window.act_show_hex.isCheckable()
     assert window.act_show_hex.text() == "Hex View"
     assert "0x80000000" in window.act_mem_base.text()
+    # The clicks above opened the inspector; hide it to restore the
+    # initial state asserted below.
+    window._toggle_inspector(False)
+    app.processEvents()
     # Zero top padding on the main layout frees vertical space.
     assert window.centralWidget().layout().contentsMargins().top() == 0
     # Left pane: Memory Groups + inspector stacked in one vertical

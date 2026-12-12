@@ -70,6 +70,14 @@ DEFAULT_DUMP = DATA_DIR / "demo.raw"
 # filled column-major (down one pair-column, then the next).
 GRID_PAIRS = 3
 
+# Selection highlight (grid value cells + list buttons). Yellow reads
+# clearly against both the plain and alternating-shaded rows, and
+# against the grey [RAW] text; kept on black text for contrast.
+SELECT_BG = "#f5c518"
+SELECT_FG = "#000000"
+SELECT_BG_QCOLOR = QColor(SELECT_BG)
+SELECT_FG_QCOLOR = QColor(SELECT_FG)
+
 
 def _list_icon() -> QIcon:
     """Three-line list glyph for the List-view toggle."""
@@ -109,6 +117,9 @@ class MemStructFormApp(QMainWindow):
         self.active_group_idx: int = 0
         self.record_idx: int = 0
         self.selected_field_name: Optional[str] = None
+        # Unified selection key: "field:<name>" or "raw:<start>:<end>"
+        # (offsets within the record). Lets [RAW] gaps highlight too.
+        self._selected_key: Optional[str] = None
         self._syncing_selection: bool = False
         self._view_mode: str = "grid"  # "list" or "grid" (grid is the default)
         self._header_expanded: bool = False  # record-details header starts collapsed
@@ -457,12 +468,18 @@ class MemStructFormApp(QMainWindow):
     def _toggle_groups(self, checked: bool = True) -> None:
         self._groups_box.setVisible(checked)
         self.btn_groups_toggle.setText("▾" if checked else "▸")
+        self.btn_groups_toggle.blockSignals(True)
+        self.btn_groups_toggle.setChecked(checked)
+        self.btn_groups_toggle.blockSignals(False)
         if hasattr(self, "act_groups"):
             self._sync_menu_check(self.act_groups, checked)
 
     def _toggle_inspector(self, checked: bool = True) -> None:
         self._inspector.setVisible(checked)
         self.btn_inspector_toggle.setText("▾" if checked else "▸")
+        self.btn_inspector_toggle.blockSignals(True)
+        self.btn_inspector_toggle.setChecked(checked)
+        self.btn_inspector_toggle.blockSignals(False)
         if hasattr(self, "act_inspector"):
             self._sync_menu_check(self.act_inspector, checked)
         if checked:
@@ -711,6 +728,7 @@ class MemStructFormApp(QMainWindow):
         count = max(1, int(grp.get("count", 1)))
         self.record_idx = max(0, min(record_idx, count - 1))
         self.selected_field_name = None
+        self._selected_key = None
 
         for i in range(self.sidebar_tree.topLevelItemCount()):
             parent = self.sidebar_tree.topLevelItem(i)
@@ -874,14 +892,30 @@ class MemStructFormApp(QMainWindow):
         item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
         item.setToolTip(val_str)
         if selected:
-            item.setBackground(QBrush(Qt.GlobalColor.darkBlue))
-            item.setForeground(QBrush(Qt.GlobalColor.white))
+            item.setBackground(QBrush(SELECT_BG_QCOLOR))
+            item.setForeground(QBrush(SELECT_FG_QCOLOR))
         else:
             if shaded:
                 item.setBackground(self._shade_brush())
             if is_raw:
                 item.setForeground(QBrush(Qt.GlobalColor.gray))
         return item
+
+    @staticmethod
+    def _field_key(field_name: str) -> str:
+        return f"field:{field_name}"
+
+    @staticmethod
+    def _raw_key(start: int, end: int) -> str:
+        return f"raw:{int(start)}:{int(end)}"
+
+    def _entry_selected(self, kind: str, payload: Any) -> bool:
+        """True if this form entry is the current selection (field or gap)."""
+        if self._selected_key is None:
+            return False
+        if kind == "raw":
+            return self._selected_key == self._raw_key(payload[0], payload[1])
+        return self._selected_key == self._field_key(payload["name"])
 
     def _grid_index(self, row: int, col: int) -> int:
         """Column-major grid order: fill down the left pair column
@@ -901,7 +935,9 @@ class MemStructFormApp(QMainWindow):
         kind, payload, _item = self._grid_rows[idx]
         if kind == "raw":
             _s, _e, rawlabel = payload
-            self._focus_hex(
+            self._select_raw(
+                _s,
+                _e,
                 rawlabel,
                 self._row_elem_addr() + _s,
                 item.data(Qt.ItemDataRole.UserRole) or "",
@@ -1025,7 +1061,7 @@ class MemStructFormApp(QMainWindow):
                     lcol,
                     self._grid_label_item(f"{label}:", max_lab, shaded),
                 )
-                is_sel = kind == "field" and self.selected_field_name == payload["name"]
+                is_sel = self._entry_selected(kind, payload)
                 vitem = self._grid_value_item(
                     val_str, font, is_sel, kind == "raw", shaded
                 )
@@ -1067,6 +1103,10 @@ class MemStructFormApp(QMainWindow):
             self._render_grid_view(fmt_map, chunk, elem_addr)
             return
         self._render_list_view(fmt_map)
+        self._update_list_rows(fmt_map, chunk, elem_addr)
+
+    def _update_list_rows(self, fmt_map, chunk, elem_addr) -> None:
+        """Refresh list-view button texts/styles/signals for this record."""
 
         for kind, payload, btn in self._form_rows:
             # Only disconnect if we previously connected this button; disconnecting
@@ -1081,9 +1121,18 @@ class MemStructFormApp(QMainWindow):
                 start_o, end_o, label = payload
                 hex_str = chunk[start_o:end_o].hex(" ")
                 btn.setText(f"[RAW]  {hex_str}")
+                is_raw_sel = self._entry_selected("raw", payload)
+                btn.setStyleSheet(
+                    "text-align: left; font-family: monospace; color: #8b949e; padding: 2px 6px;"
+                    + (
+                        f" background-color: {SELECT_BG}; color: {SELECT_FG};"
+                        if is_raw_sel
+                        else ""
+                    )
+                )
                 btn.clicked.connect(
-                    lambda _checked=False, lbl=label, addr=elem_addr + start_o, hx=hex_str: (
-                        self._focus_hex(lbl, addr, hx)
+                    lambda _checked=False, s=start_o, e=end_o, lbl=label, addr=elem_addr + start_o, hx=hex_str: (
+                        self._select_raw(s, e, lbl, addr, hx)
                     )
                 )
                 self._connected_buttons.add(id(btn))
@@ -1119,11 +1168,11 @@ class MemStructFormApp(QMainWindow):
                     )
                 else:
                     btn.setText(val_str)
-                is_selected = self.selected_field_name == f_name
+                is_selected = self._selected_key == self._field_key(f_name)
                 btn.setStyleSheet(
                     "text-align: left; font-family: monospace; padding: 2px 6px; "
                     + (
-                        "background-color: #1f3a5f; color: #ffffff;"
+                        f"background-color: {SELECT_BG}; color: {SELECT_FG};"
                         if is_selected
                         else ""
                     )
@@ -1232,6 +1281,7 @@ class MemStructFormApp(QMainWindow):
         self, field_name: str, label: str, addr: int, hex_str: str, val_str: str
     ) -> None:
         self.selected_field_name = field_name
+        self._selected_key = self._field_key(field_name)
         self.field_hex_focus_lbl.setText(
             f"Selected Field [{label}] @ 0x{addr:08x}: {val_str}  |  Bytes: {hex_str}"
         )
@@ -1259,7 +1309,16 @@ class MemStructFormApp(QMainWindow):
                 return payload.get("type", "u8")
         return "u8"
 
+    def _select_raw(
+        self, start: int, end: int, label: str, addr: int, hex_str: str
+    ) -> None:
+        """Select a [RAW] gap (highlight it) and show its bytes."""
+        self._selected_key = self._raw_key(start, end)
+        self._focus_hex(label, addr, hex_str)
+
     def _focus_hex(self, label: str, addr: int, hex_str: str) -> None:
+        # Selection key is set by the caller (grid/list click handlers)
+        # so the clicked [RAW] gap itself highlights yellow.
         self.selected_field_name = None
         self.field_hex_focus_lbl.setText(
             f"Selected [{label}] @ 0x{addr:08x}:  Bytes: {hex_str}"

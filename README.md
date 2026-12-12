@@ -132,15 +132,24 @@ After parsing, check `Player` in the Data Type Manager reports size
 `0x54` with `first_name` at offset `0x10` before applying it
 anywhere.
 
-Parsing only affects types *named in the file*: if it contains just
-`Player`, only a `Player`/`PPlayer` at the same Data Type Manager
-path can conflict — nothing else you defined is touched. When a
-conflict exists Ghidra asks what to do (replace the existing type
-with the parsed one, or keep the existing and skip the new one);
-pick *keep existing* unless you deliberately want the parsed layout
-to win. Fat-fingering *replace* swaps the definition and anything
-already applied updates to the new layout (typically what you want
-mid-edit), so double-check the size in the previous paragraph first. Field types map to big-endian interpretations:
+**Duplicated `Player`?** Ghidra puts parsed types in a *category
+named after the source file* (`mem1_midgame.raw.h`, `Player.h`, …)
+inside the program's archive — so `Player` can end up at both
+`mem1_midgame.raw/Player` (yours) and
+`mem1_midgame.raw/mem1_midgame.raw.h/Player` (just parsed), with no
+conflict prompt because the paths differ. The parsed one is a
+separate type: locations typed with the old one keep it until you
+re-apply. To merge: in the Data Type Manager, drag the parsed
+`Player` onto your existing `Player` (or right-click → *Merge* /
+copy it over it and accept *replace existing* when asked), verify
+the size above, then delete the `<filename>.h` category. Renaming
+the source file just renames the category it creates, so don't
+expect a re-parse to overwrite in place.
+
+That nesting has one upside: parsing never touches anything else.
+Only types *named in the file* are created, and only a same-path
+`Player`/`PPlayer` can collide — pick *keep existing* there unless
+you deliberately want the parsed layout to win. Field types map to big-endian interpretations:
 `byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
 `double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
 

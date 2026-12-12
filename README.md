@@ -31,11 +31,13 @@ Defaults are loaded from `data/`:
 Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 (debounced 250 ms, selection preserved).
 
-There is no top toolbar: the Load buttons (Structs JSON, C Header,
-Project JSON, Reload Defaults, RAM Dump), Mem Base, the Raw gaps /
-Hex view toggles, pane expand/collapse, and the status text all live
-in the **bottom status bar**, reclaiming ~15–20% of the vertical
-space. The form header is collapsible (chevron in its top-left): collapsed it
+There is no top toolbar either: the Load actions (Structs JSON, C
+Header, Project JSON, Reload Defaults, RAM Dump under **File**),
+Raw Gaps / Hex View and pane toggles (under **View**), and
+Set Mem Base (under **Memory**, prompts for the address) live in
+the **native macOS menu bar at the top of the screen** — outside
+the window, so they cost no window height at all. The bottom strip
+is text-only (dump name/status). The form header is collapsible (chevron in its top-left): collapsed it
 shows just the group title/address, the List/Grid icon toggles, and
 Copy Record; expanded it also shows the record-bytes and selected-field
 hex detail rows. Giving the fields the full height matters — the view
@@ -76,7 +78,7 @@ The left pane stacks **Memory Groups** (top) and the **byte
 inspector** (bottom) in one vertical splitter, sharing the pane
 width; the small ▾/▸ buttons in that pane's header collapse either
 section with a single press, ◀/▶ collapses the whole pane (or use
-the status-bar Groups button), and clicking a field re-opens the
+View → Show Left Pane), and clicking a field re-opens the
 inspector section. Clicking any field or raw/unset row opens the
 byte inspector: a compact grid of the raw hex bytes
 where you click one byte (or shift-click for a range) and the table

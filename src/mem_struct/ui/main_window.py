@@ -20,12 +20,12 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -178,8 +178,7 @@ class MemStructFormApp(QMainWindow):
 
         self._refresh_watched_files()
         self._form_signature = None  # force form rows to rebuild with new labels/fmts
-        if hasattr(self, "mem_base_edit"):
-            self.mem_base_edit.setText(f"0x{self.project.mem_base:08x}")
+        self._update_mem_base_action()
 
         # Restore selection: prefer the same group title, else same index.
         self._populate_sidebar()
@@ -215,62 +214,113 @@ class MemStructFormApp(QMainWindow):
         form_outer = self._build_form_panel(v_split)
         self._build_nav_bar(form_outer)
         self._build_datasheet_panel(v_split)
+        self._build_menu_bar()
         self._build_status_bar()
 
+    def _build_menu_bar(self) -> None:
+        """Native macOS menu bar (top of screen, outside the window).
+
+        Load actions under File, view toggles under View, Mem Base under
+        Memory. On macOS Qt puts this in the system menu bar, so it
+        costs no window height at all -- unlike a bottom status strip.
+        """
+        bar = self.menuBar()
+
+        def act(
+            menu,
+            label: str,
+            handler,
+            *,
+            checkable: bool = False,
+            checked: bool = False,
+            shortcut: str = "",
+        ) -> QAction:
+            a = QAction(label, self)
+            a.setCheckable(checkable)
+            a.setChecked(checked)
+            if shortcut:
+                a.setShortcut(shortcut)
+            a.triggered.connect(handler)
+            menu.addAction(a)
+            return a
+
+        file_menu = bar.addMenu("File")
+        act(file_menu, "Load Structs JSON\u2026", self.load_structs_json)
+        act(file_menu, "Load C Header\u2026", self.load_c_header)
+        act(file_menu, "Load Project JSON\u2026", self.load_project_json)
+        act(
+            file_menu,
+            "Reload Defaults",
+            self._hot_reload,
+            shortcut=QKeySequence.StandardKey.Refresh,
+        )
+        file_menu.addSeparator()
+        act(file_menu, "Load RAM Dump\u2026", self.load_dump_file)
+
+        view_menu = bar.addMenu("View")
+        self.act_show_raw = act(
+            view_menu,
+            "Raw Gaps",
+            lambda _c=False: self._render_all(rebuild_table=True),
+            checkable=True,
+            checked=True,
+        )
+        self.act_show_raw.setToolTip("Show unset/raw gaps")
+        self.act_show_hex = act(
+            view_menu,
+            "Hex View",
+            lambda _c=False: self._render_form_only(),
+            checkable=True,
+            checked=False,
+        )
+        self.act_show_hex.setToolTip(
+            "Pretty values (dereferenced strings, feet/inches...) by "
+            "default; show raw field bytes instead"
+        )
+        view_menu.addSeparator()
+        self.act_left_pane = act(
+            view_menu,
+            "Show Left Pane",
+            self._toggle_left_pane,
+            checkable=True,
+            checked=True,
+        )
+        self.act_left_pane.setToolTip("Show/Hide Memory Groups + Inspector pane")
+        self.act_groups = act(
+            view_menu,
+            "Memory Groups",
+            self._toggle_groups,
+            checkable=True,
+            checked=True,
+        )
+        self.act_inspector = act(
+            view_menu,
+            "Inspector",
+            self._toggle_inspector,
+            checkable=True,
+            checked=False,
+        )
+
+        mem_menu = bar.addMenu("Memory")
+        self.act_mem_base = act(mem_menu, "Set Mem Base\u2026", self.apply_mem_base)
+        self._update_mem_base_action()
+
+    def _update_mem_base_action(self) -> None:
+        if hasattr(self, "act_mem_base"):
+            self.act_mem_base.setText(
+                f"Set Mem Base\u2026 (0x{self.project.mem_base:08x})"
+            )
+
+    def _sync_menu_check(self, action: QAction, checked: bool) -> None:
+        """setChecked without re-triggering the handler (avoids loops)."""
+        action.blockSignals(True)
+        action.setChecked(checked)
+        action.blockSignals(False)
+
     def _build_status_bar(self) -> None:
-        """Dock Load controls, mem-base, and view toggles in the bottom status bar."""
+        """Slim text-only status strip (no buttons/widgets)."""
         bar = self.statusBar()
         bar.setStyleSheet("QStatusBar { padding: 1px 4px; }")
-
-        # Expand/collapse lives here so it stays reachable even when the
-        # left pane is collapsed to a sliver (its own ◀ button is clipped).
-        self.btn_left_pane_expand = QPushButton("▶ Groups")
-        self.btn_left_pane_expand.setFixedHeight(22)
-        self.btn_left_pane_expand.setToolTip("Expand left pane (Groups + Inspector)")
-        self.btn_left_pane_expand.clicked.connect(self._toggle_left_pane)
-        bar.addWidget(self.btn_left_pane_expand)
-
-        def load_btn(label: str, handler) -> QPushButton:
-            btn = QPushButton(label)
-            btn.setFixedHeight(22)
-            btn.clicked.connect(handler)
-            bar.addWidget(btn)
-            return btn
-
-        load_btn("Structs JSON", self.load_structs_json)
-        load_btn("C Header", self.load_c_header)
-        load_btn("Project JSON", self.load_project_json)
-        load_btn("Reload Defaults", self._hot_reload)
-        load_btn("RAM Dump", self.load_dump_file)
-
-        bar.addWidget(QLabel("Mem Base:"))
-        self.mem_base_edit = QLineEdit(f"0x{self.project.mem_base:08x}")
-        self.mem_base_edit.setFixedWidth(105)
-        self.mem_base_edit.setFixedHeight(22)
-        bar.addWidget(self.mem_base_edit)
-        btn_apply = QPushButton("Set")
-        btn_apply.setFixedHeight(22)
-        btn_apply.setToolTip("Apply memory base address")
-        btn_apply.clicked.connect(self.apply_mem_base)
-        bar.addWidget(btn_apply)
-
-        self.show_raw_chk = QCheckBox("Raw gaps")
-        self.show_raw_chk.setChecked(True)
-        self.show_raw_chk.setToolTip("Show unset/raw gaps")
-        self.show_raw_chk.stateChanged.connect(
-            lambda _state: self._render_all(rebuild_table=True)
-        )
-        bar.addWidget(self.show_raw_chk)
-
-        self.show_hex_chk = QCheckBox("Hex view")
-        self.show_hex_chk.setChecked(False)
-        self.show_hex_chk.setToolTip(
-            "Pretty values (dereferenced strings, feet/inches...) by default; "
-            "tick to show raw field bytes instead"
-        )
-        self.show_hex_chk.stateChanged.connect(lambda _state: self._render_form_only())
-        bar.addWidget(self.show_hex_chk)
-
         self.status_label = QLabel(
             f"{Path(self.project.dump_source).name} ({len(self.project.image.data)} bytes)"
         )
@@ -295,8 +345,8 @@ class MemStructFormApp(QMainWindow):
         self._h_split = h_split
         h_split.setObjectName("hSplitter")
         # Collapsible so the left pane can shrink to 0 (its minimum size
-        # would otherwise floor it at ~210px); the status-bar ▶ Groups
-        # button is the always-reachable way back.
+        # would otherwise floor it at ~210px); the View menu's
+        # 'Show Left Pane' action is the always-reachable way back.
         h_split.setChildrenCollapsible(True)
         h_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
@@ -364,11 +414,11 @@ class MemStructFormApp(QMainWindow):
         return h_split, v_split
 
     def _toggle_left_pane(self) -> None:
-        """Collapse/expand the whole left pane (single button press).
+        """Collapse/expand the whole left pane (single press).
 
-        Works from either the left-bar ◀/▶ button or the status-bar
-        "▶ Groups" button (the latter stays reachable when collapsed
-        to 0, when the left-bar button itself is clipped away).
+        Driven from the left-bar ◀/▶ button or the View menu's
+        "Show Left Pane" action (the latter stays reachable when the
+        pane is collapsed to 0, when the left-bar button is clipped).
         """
         h_split = self._h_split
         if h_split.count() < 2:
@@ -379,24 +429,26 @@ class MemStructFormApp(QMainWindow):
             h_split.setSizes([getattr(self, "_left_pane_width", 340), sizes[1]])
             self.btn_left_pane_toggle.setText("◀")
             self.btn_left_pane_toggle.setToolTip("Collapse left pane")
-            self.btn_left_pane_expand.setText("◀ Groups")
-            self.btn_left_pane_expand.setToolTip("Collapse left pane")
         else:
             self._left_pane_width = sizes[0]
             h_split.setSizes([0, sum(sizes)])
             self.btn_left_pane_toggle.setText("▶")
             self.btn_left_pane_toggle.setToolTip("Expand left pane")
-            self.btn_left_pane_expand.setText("▶ Groups")
-            self.btn_left_pane_expand.setToolTip("Expand left pane")
         self._left_collapsed = not collapsed
+        if hasattr(self, "act_left_pane"):
+            self._sync_menu_check(self.act_left_pane, not self._left_collapsed)
 
     def _toggle_groups(self, checked: bool = True) -> None:
         self._groups_box.setVisible(checked)
         self.btn_groups_toggle.setText("▾" if checked else "▸")
+        if hasattr(self, "act_groups"):
+            self._sync_menu_check(self.act_groups, checked)
 
     def _toggle_inspector(self, checked: bool = True) -> None:
         self._inspector.setVisible(checked)
         self.btn_inspector_toggle.setText("▾" if checked else "▸")
+        if hasattr(self, "act_inspector"):
+            self._sync_menu_check(self.act_inspector, checked)
         if checked:
             self._apply_left_split_sizes()
 
@@ -404,6 +456,8 @@ class MemStructFormApp(QMainWindow):
         """Sync the left-bar toggle when the pane's own ✕ button hides it."""
         self.btn_inspector_toggle.setChecked(False)
         self.btn_inspector_toggle.setText("▸")
+        if hasattr(self, "act_inspector"):
+            self._sync_menu_check(self.act_inspector, False)
         self._apply_left_split_sizes()
 
     def _build_form_header(self) -> QWidget:
@@ -653,7 +707,7 @@ class MemStructFormApp(QMainWindow):
         signature = (
             st_def.get("name", ""),
             stride,
-            self.show_raw_chk.isChecked(),
+            self.act_show_raw.isChecked(),
             tuple(
                 (f["name"], int(f["offset"]), f["type"])
                 for f in st_def.get("fields", [])
@@ -667,7 +721,7 @@ class MemStructFormApp(QMainWindow):
 
         self._form_signature = signature
         self._form_entries = build_entries(
-            st_def, stride, self.show_raw_chk.isChecked()
+            st_def, stride, self.act_show_raw.isChecked()
         )
 
     def _set_header_expanded(self, expanded: bool) -> None:
@@ -721,7 +775,7 @@ class MemStructFormApp(QMainWindow):
         val_str = self.project.image.format_field_value(raw_val, f_type, rule, f_name)
         if len(val_str) > 48:
             val_str = val_str[:45] + "..."
-        if self.show_hex_chk.isChecked():
+        if self.act_show_hex.isChecked():
             field_hex = chunk[f_off : f_off + size].hex(" ")
             return label, f"{field_hex}  (+0x{f_off:02x})", field_hex
         return label, val_str, chunk[f_off : f_off + size].hex(" ")
@@ -960,7 +1014,7 @@ class MemStructFormApp(QMainWindow):
 
                 # Pretty by default; "Hex view" swaps every field to its raw bytes.
                 # Clicking a field still reports both (value + bytes) in the focus label.
-                if self.show_hex_chk.isChecked():
+                if self.act_show_hex.isChecked():
                     btn.setText(
                         f"{field_hex}  (+0x{f_off:02x}, {f_type})"
                         if field_hex
@@ -1008,6 +1062,7 @@ class MemStructFormApp(QMainWindow):
             self._inspector.show()
             self.btn_inspector_toggle.setChecked(True)
             self.btn_inspector_toggle.setText("▾")
+            self._sync_menu_check(self.act_inspector, True)
         self._inspector.set_data(title, addr, data)
         if was_hidden:
             # Now that the pane holds data, widen enough for one byte row.
@@ -1280,7 +1335,7 @@ class MemStructFormApp(QMainWindow):
                 )
                 fmt_map = self.project.cfg.get("formats", {}).get(st_name, {})
                 stride = parse_int(grp["stride"])
-                entries = build_entries(st_def, stride, self.show_raw_chk.isChecked())
+                entries = build_entries(st_def, stride, self.act_show_raw.isChecked())
 
                 headers: List[str] = ["Address"]
                 for kind, payload in entries:
@@ -1351,13 +1406,24 @@ class MemStructFormApp(QMainWindow):
         self._update_nav_controls()
 
     def apply_mem_base(self) -> None:
+        """Prompt for the memory base (Memory menu; macOS has no room
+        for a persistent text field in the native menu bar)."""
+        text, ok = QInputDialog.getText(
+            self,
+            "Memory Base",
+            "Base address (hex ok):",
+            text=f"0x{self.project.mem_base:08x}",
+        )
+        if not ok:
+            return
         try:
-            base = parse_hex_int(self.mem_base_edit.text())
+            base = parse_hex_int(text)
         except ValueError as exc:
             QMessageBox.critical(self, "Invalid Mem Base", str(exc))
             return
         self.project.mem_base = base
         self.project.image.mem_base = base
+        self._update_mem_base_action()
         self._render_all(rebuild_table=True)
 
     def load_structs_json(self) -> None:
@@ -1408,7 +1474,7 @@ class MemStructFormApp(QMainWindow):
         if "mem_base" in self.project.cfg:
             self.project.mem_base = parse_int(self.project.cfg["mem_base"])
             self.project.image.mem_base = self.project.mem_base
-            self.mem_base_edit.setText(f"0x{self.project.mem_base:08x}")
+            self._update_mem_base_action()
         groups = self.project.cfg.get("groups")
         if isinstance(groups, list) and groups:
             self.project.groups = groups

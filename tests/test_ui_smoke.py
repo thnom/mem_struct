@@ -117,18 +117,27 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert window.scroll.isVisible() and not window.grid_table.isVisible()
     assert len(window._form_rows) == entry_count
-    # No top toolbar: Load buttons / Hex view live in the status bar.
+    # No top toolbar and nothing but text in the bottom strip: the
+    # Load actions / Hex view live in the native macOS menu bar
+    # (top of screen, outside the window on macOS).
     assert not hasattr(window, "top_bar")
-    status_texts = [
-        w.text()
-        for w in window.statusBar().children()
-        if hasattr(w, "text") and callable(w.text)
-    ]
-    for label in ("Structs JSON", "C Header", "Project JSON", "RAM Dump"):
-        assert any(label in t for t in status_texts), label
-    assert window.show_hex_chk.text() == "Hex view"
-    assert window.show_hex_chk.parent() is window.statusBar()
+    from PySide6.QtWidgets import QPushButton as _PB
+
+    assert not any(isinstance(w, _PB) for w in window.statusBar().children()), (
+        "status bar should be text-only (no buttons)"
+    )
     assert window.status_label.parent() is window.statusBar()
+    menu_texts = [a.text() for a in window.menuBar().actions()] + [
+        a.text() for a in window.findChildren(type(window.act_show_hex))
+    ]
+    for label in ("File", "View", "Memory"):
+        assert label in menu_texts, label
+    action_texts = " | ".join(menu_texts)
+    for label in ("Structs JSON", "C Header", "Project JSON", "RAM Dump"):
+        assert label in action_texts, label
+    assert window.act_show_hex.isCheckable()
+    assert window.act_show_hex.text() == "Hex View"
+    assert "0x80000000" in window.act_mem_base.text()
     # Zero top padding on the main layout frees vertical space.
     assert window.centralWidget().layout().contentsMargins().top() == 0
     # Left pane: Memory Groups + inspector stacked in one vertical
@@ -149,8 +158,8 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     window._toggle_left_pane()
     app.processEvents()
     assert window._h_split.sizes()[0] == 0
-    assert window.btn_left_pane_expand.text().startswith("▶")
-    window.btn_left_pane_expand.click()  # reachable even when collapsed
+    assert not window.act_left_pane.isChecked()
+    window.act_left_pane.trigger()  # reachable even when collapsed
     app.processEvents()
     assert window._h_split.sizes()[0] == left_width or window._h_split.sizes()[0] > 40
     # Clicking a field opens the inspector in the lower left section
@@ -159,6 +168,7 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert window._inspector.isVisible()
     assert window.btn_inspector_toggle.isChecked()
+    assert window.act_inspector.isChecked()
     assert window._groups_box.isVisible()
     sizes = window._left_split.sizes()
     assert sizes[0] > 0 and sizes[1] > 0  # vertically separated, both shown

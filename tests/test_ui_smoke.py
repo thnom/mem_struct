@@ -468,6 +468,133 @@ def test_struct_editor_defines_field_in_gap(app: QApplication, tmp_path: Path) -
     window.close()
 
 
+def _testing_window(tmp_path: Path):
+    """Window + header paths for struct-testing tests (seeded dump)."""
+    import mem_struct.ui.main_window as mw
+
+    seed_project(tmp_path)
+    header = tmp_path / "Player.h"
+    header.write_text(
+        "struct Player {\n    pointer college;\n    pointer first_name;\n"
+        "    byte weight;\n};\n"
+    )
+    original_const = mw.DEFAULT_STRUCT_HEADER
+    mw.DEFAULT_STRUCT_HEADER = header
+    original_proj = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_STRUCT_HEADER = original_const
+        mw.DEFAULT_PROJECT = original_proj
+    assert window._header_path == header
+    return window, header
+
+
+def col_names(window) -> list:
+    return [
+        window.datasheet.horizontalHeaderItem(c).text()
+        for c in range(window.datasheet.columnCount())
+    ]
+
+
+def test_struct_testing_previews_without_writing_then_reverts(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Testing mode: trial layout in form+datasheet, header untouched."""
+    window, header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+    before = header.read_text()
+    assert "Mystery" not in col_names(window)
+
+    window.edit_struct_definition()
+    app.processEvents()
+    dialog = window._struct_editor
+    assert dialog is not None and not dialog.isModal()
+    row = dialog.add_field("mystery", 0x1C, "u16")
+    app.processEvents()
+    # Not testing yet: no preview, committed structs unchanged.
+    assert "Mystery" not in [
+        f["name"] for f in window.project.structs_map["Player"]["fields"]
+    ]
+
+    dialog.set_testing(True)
+    app.processEvents()
+    # Preview applied live; header file + committed snapshot separate.
+    assert window._trial_structs is not None
+    assert "mystery" in [
+        dict(f)["name"] for f in window.project.structs_map["Player"]["fields"]
+    ]
+    assert "Mystery" in col_names(window)
+    assert header.read_text() == before
+    assert "TESTING" in window.form_title_lbl.text()
+    assert window.btn_edit_struct.text().startswith("Testing")
+
+    # Editing a cell while testing re-previews immediately (rename).
+    dialog.table.item(row, 1).setText("mystery2")
+    app.processEvents()
+    assert "Mystery 2" in col_names(window)
+    # Removing the field re-previews the gap back.
+    dialog.table.selectRow(row)
+    dialog.remove_selected()
+    app.processEvents()
+    assert "Mystery 2" not in col_names(window)
+
+    # Untick reverts to the committed structs, header still untouched.
+    dialog.set_testing(False)
+    app.processEvents()
+    assert window._trial_structs is None
+    assert "TESTING" not in window.form_title_lbl.text()
+    assert [f["name"] for f in window.project.structs_map["Player"]["fields"]] == [
+        "college",
+        "first_name",
+        "weight",
+    ]
+    assert header.read_text() == before
+
+    # Close (X) with testing on also reverts; no header write.
+    dialog.set_testing(True)
+    dialog.add_field("nope", 0x20, "u8")
+    app.processEvents()
+    assert "Nope" in col_names(window)
+    dialog.close()
+    app.processEvents()
+    assert window._trial_structs is None and window._struct_editor is None
+    assert "Nope" not in col_names(window)
+    assert header.read_text() == before
+    window.close()
+
+
+def test_struct_testing_save_commits_and_keeps_preview(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Save from Testing writes the header and keeps the new layout (no revert)."""
+    from mem_struct.cheader import parse_c_header
+
+    window, header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+    window.edit_struct_definition()
+    app.processEvents()
+    dialog = window._struct_editor
+    dialog.set_testing(True)
+    dialog.add_field("kept_field", 0x1C, "u8")
+    app.processEvents()
+    assert "Kept field" in col_names(window)
+
+    dialog.save_and_accept()
+    app.processEvents()
+    assert window._struct_editor is None and window._trial_structs is None
+    parsed = parse_c_header(header.read_text())
+    names = {f["name"] for f in parsed[0]["fields"]}
+    assert "kept_field" in names
+    assert "weight" in names  # originals survive the round-trip
+    assert "Kept field" in col_names(window)
+    assert "TESTING" not in window.form_title_lbl.text()
+    window.close()
+
+
 def test_add_field_inserts_in_place_and_scrolls(
     app: QApplication, tmp_path: Path
 ) -> None:

@@ -67,6 +67,11 @@ commit history. For how to use/build the app, see `README.md`.
   (`ui/struct_editor.py` + `structedit.py` validation); Save re-exports the
   whole structs map over `Player.h` atomically with a `.bak` (the same
   lossless export as the Ghidra round-trip). The dump is never written.
+  The dialog is always modeless; its **Testing mode** previews a trial
+  structs map live in the main window (`preview_changed`/`preview_cleared`
+  signals; committed map stashed in `_trial_structs`, form title shows
+  "TESTING (unsaved)", hot-reload + re-open blocked while active) without
+  touching the header — untick/Cancel/close reverts, Save commits.
 
 ## Conventions
 

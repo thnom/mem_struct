@@ -199,6 +199,12 @@ is what you Parse C Source into Ghidra. The dump itself is never
 modified. Display rules (labels, `base_value`, deref strings) stay
 in `project.json` formats.
 
+Ticking **Testing mode** in the editor previews the trial layout
+live in the main window (form + datasheet, records fully navigable)
+without writing anything: untick it — or Cancel/close — and the
+view reverts to the saved struct. **Save** is the only way the
+header (and Ghidra's view of it) changes.
+
 ### Byte inspector
 
 Click any field, `[RAW]` gap, or datasheet cell to open its bytes in

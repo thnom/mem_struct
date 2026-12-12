@@ -5,13 +5,22 @@ Save validates (identifiers, overlaps, fits the record stride) and
 writes the whole structs map back over the C header via
 ``structedit.save_structs_map``. Cancel discards everything -- the
 main window's in-memory structs are untouched until a save.
+
+Optional Testing mode: with the checkbox on, every edit live-previews
+in the main window (form + datasheet re-render from a trial copy of
+the struct) without touching the header file or the committed
+in-memory structs. The dialog goes modeless so the main window stays
+interactive; turning Testing off -- or cancelling/closing -- reverts
+the preview instantly. Only Save commits (writes the header).
 """
 
+from copy import deepcopy
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -40,7 +49,21 @@ from mem_struct.ui.theme import apply_selection_palette
 
 
 class StructEditorDialog(QDialog):
-    """Table editor for one struct; ``structs_map`` is copied, not aliased."""
+    """Table editor for one struct; ``structs_map`` is copied, not aliased.
+
+    Signals (testing mode / lifecycle):
+      ``preview_changed(structs_map)`` -- trial structs map to show in
+        the main window right now (already a private copy).
+      ``preview_cleared()`` -- drop the trial preview (back to the
+        committed structs).
+      ``closed()`` -- the dialog finished (rejected or saved or just
+        closed), exactly once; the main window reverts any preview
+        and releases its editor reference.
+    """
+
+    preview_changed = Signal(dict)
+    preview_cleared = Signal()
+    closed = Signal()
 
     def __init__(
         self,
@@ -53,6 +76,9 @@ class StructEditorDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Edit Struct — {struct_name}")
         self.resize(560, 520)
+        self._testing = False
+        self._closed_emitted = False
+        self.preview_committed = False
         self._structs_map = copy_structs_map(structs_map)
         self._struct_name = struct_name
         self._stride = stride
@@ -67,7 +93,10 @@ class StructEditorDialog(QDialog):
             f"Fields of <b>{struct_name}</b> — offset is hex from the record start.\n"
             "Double-click a cell to edit. Save writes the C header "
             "(previous version kept as .bak); Ghidra picks the same "
-            "layout up via Parse C Source / Export C Header."
+            "layout up via Parse C Source / Export C Header.\n"
+            "Tick <b>Testing mode</b> to preview edits live in the main "
+            "window without saving — nothing is written until Save; "
+            "untick (or Cancel) and the preview reverts."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -82,7 +111,24 @@ class StructEditorDialog(QDialog):
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         apply_selection_palette(self.table)
+        # Live testing preview: any cell edit re-emits the trial struct.
+        self.table.itemChanged.connect(lambda _i: self._emit_preview())
         layout.addWidget(self.table, stretch=1)
+
+        testing_row = QHBoxLayout()
+        self.testing_chk = QCheckBox("Testing mode")
+        self.testing_chk.setToolTip(
+            "Preview these edits live in the main window (form + datasheet) "
+            "without writing the C header. The dump is never modified either "
+            "way. Untick or Cancel to revert the preview; Save commits."
+        )
+        self.testing_chk.toggled.connect(self.set_testing)
+        self._testing_lbl = QLabel("")
+        self._testing_lbl.setStyleSheet("color: #8b949e;")
+        testing_row.addWidget(self.testing_chk)
+        testing_row.addWidget(self._testing_lbl)
+        testing_row.addStretch()
+        layout.addLayout(testing_row)
         for f in self._fields:
             self._append_row(f)
 
@@ -95,6 +141,7 @@ class StructEditorDialog(QDialog):
         fallback = stride or struct_size(st)
         self.size_spin.setValue(max(int(st.get("size", fallback)), fallback))
         size_row.addWidget(self.size_spin)
+        self.size_spin.valueChanged.connect(lambda _v: self._emit_preview())
         size_row.addWidget(QLabel("(hex; keep = record stride)"))
         size_row.addStretch()
         layout.addLayout(size_row)
@@ -126,6 +173,63 @@ class StructEditorDialog(QDialog):
         self.accepted_structs = None  # set by save_and_accept on a real save
         layout.addWidget(buttons)
 
+    # -- testing (live preview, no commit) --------------------------------
+    @property
+    def testing(self) -> bool:
+        return self._testing
+
+    def set_testing(self, on: bool) -> None:
+        """Toggle the live preview. Unchecking reverts the main window."""
+        self._testing = bool(on)
+        # Always sync the checkbox and let its toggled signal drive the
+        # main window's chrome, whether called by the user or in code.
+        if self.testing_chk.isChecked() != on:
+            self.testing_chk.setChecked(on)  # emits toggled -> sync
+        if not on:
+            self._testing_lbl.setText("")
+            self.preview_cleared.emit()
+            return
+        # The dialog is always modeless (see main window), so the main
+        # window stays interactive while a trial layout is applied --
+        # the user can navigate records and inspect it.
+        self.show()
+        self.raise_()
+        self._testing_lbl.setText("— previewing unsaved changes in the main window")
+        self._emit_preview()
+
+    def collect_trial_structs(self) -> Dict[str, Any]:
+        """Trial structs map: committed map with this struct replaced.
+
+        Unlike collect_fields(), the trial struct is sanitised for
+        live rendering only: fields with bad offsets/types that would
+        crash the form are dropped (they still show as validation
+        errors on Save), and the size is clamped to at least the
+        stride so trailing raw gaps survive a preview. Nothing here
+        is written to disk.
+        """
+        fields = [
+            f
+            for f in self.collect_fields()
+            if f["type"] in BE_TYPES
+            and isinstance(f["offset"], int)
+            and f["offset"] >= 0
+        ]
+        size = max(self.size_spin.value(), self._stride or 0)
+        st = {"name": self._struct_name, "size": size, "fields": fields}
+        trial = copy_structs_map(self._structs_map)
+        trial[self._struct_name] = st
+        return trial
+
+    def _emit_preview(self) -> None:
+        if not self._testing:
+            return
+        self.preview_changed.emit(deepcopy(self.collect_trial_structs()))
+
+    def _emit_closed_once(self) -> None:
+        if not self._closed_emitted:
+            self._closed_emitted = True
+            self.closed.emit()
+
     # -- table helpers -----------------------------------------------------
     def _row_for_offset(self, offset: int) -> int:
         """Row index where a field at ``offset`` belongs (offset order)."""
@@ -156,7 +260,10 @@ class StructEditorDialog(QDialog):
         size_item.setFlags(size_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.table.setItem(row, 3, size_item)
         combo.currentTextChanged.connect(
-            lambda t, c=combo: self._refresh_size_for_combo(c, t)
+            lambda t, c=combo: (
+                self._refresh_size_for_combo(c, t),
+                self._emit_preview(),
+            )[1]
         )
         return row
 
@@ -187,9 +294,12 @@ class StructEditorDialog(QDialog):
     ) -> int:
         if offset is None:
             offset = self._next_free_offset()
+        self.table.blockSignals(True)
         row = self._append_row({"name": name, "offset": offset, "type": ftype})
+        self.table.blockSignals(False)
         self.table.selectRow(row)
         self.table.setCurrentCell(row, 1)
+        self._emit_preview()
         # Show in place: the row was inserted at its offset among its
         # neighbours, so scroll it into view rather than leaving the
         # view parked at the bottom where appended rows used to land.
@@ -242,6 +352,7 @@ class StructEditorDialog(QDialog):
         row = self.table.currentRow()
         if row >= 0:
             self.table.removeRow(row)
+            self._emit_preview()
 
     def collect_fields(self) -> list:
         fields = []
@@ -295,3 +406,33 @@ class StructEditorDialog(QDialog):
             return
         self.accepted_structs = self._structs_map
         self.accept()
+
+    # -- dialog lifecycle --------------------------------------------------
+    # accept()/reject() route through done(). On a committed Save the
+    # main window drops its trial snapshot *before* accept() would
+    # emit closed, so the closed handler must not revert it; every
+    # other exit (Cancel, window close, Esc) reverts any preview.
+    # _emit_closed_once() keeps signals single-shot across paths.
+    def done(self, result: int) -> None:
+        was_testing = self._testing
+        self._testing = False
+        if result == int(QDialog.DialogCode.Accepted):
+            self.preview_committed = True
+        elif was_testing:
+            self.preview_cleared.emit()
+        super().done(result)
+        self._emit_closed_once()
+
+    def reject(self) -> None:
+        # done(Rejected) via super().reject() emits preview_cleared
+        # there; don't double-emit here.
+        super().reject()
+        self._emit_closed_once()
+
+    def closeEvent(self, event) -> None:
+        # Closing the modeless dialog without Save/Cancel reverts too.
+        if self._testing:
+            self._testing = False
+            self.preview_cleared.emit()
+        super().closeEvent(event)
+        self._emit_closed_once()

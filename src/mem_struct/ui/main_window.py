@@ -53,6 +53,7 @@ from mem_struct.dump import build_entries, record_tsv_lines
 from mem_struct.formatting import DEREF_FORMATS, field_label, field_rule
 from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
+from mem_struct.structedit import copy_structs_map
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
 from mem_struct.ui.inspector_pane import InspectorPane
 from mem_struct.ui.struct_editor import StructEditorDialog
@@ -144,6 +145,12 @@ class MemStructFormApp(QMainWindow):
         self._grid_rows: List[Tuple[str, Any, Any]] = []  # (kind, payload, value item)
         self._connected_buttons: set = set()
         self._header_path: Path = DEFAULT_STRUCT_HEADER
+        # Struct-editor testing preview: while the editor dialog is in
+        # Testing mode, project.structs_map holds a trial copy and this
+        # holds the committed one to restore on untick/Cancel/close.
+        # (The header file is never written for a preview.)
+        self._trial_structs: Optional[Dict[str, Any]] = None
+        self._struct_editor: Optional[StructEditorDialog] = None
 
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
@@ -191,15 +198,21 @@ class MemStructFormApp(QMainWindow):
         for p in want - have:
             self._watcher.addPath(p)
 
+    def _in_struct_testing(self) -> bool:
+        return self._trial_structs is not None
+
     def _schedule_reload(self) -> None:
-        if self._saving_header():
+        # A testing preview must not be clobbered by a stray reload
+        # (the header changes only on Save, which suppresses reloads
+        # itself; project.json/dump edits can wait until it ends).
+        if self._saving_header() or self._in_struct_testing():
             return
         # Editors often save non-atomically / emit several events; debounce.
         self._reload_timer.start()
 
     def _hot_reload(self) -> None:
         """Reload defaults from disk, preserving the current selection if possible."""
-        if self._saving_header():
+        if self._saving_header() or self._in_struct_testing():
             return
         prev_group, prev_record = self.active_group_idx, self.record_idx
         prev_title = None
@@ -1221,6 +1234,10 @@ class MemStructFormApp(QMainWindow):
 
         self._ensure_form_entries(st_def, fmt_map, stride)
         self.form_title_lbl.setText(f"{grp['title']}  —  {st_name}")
+        if self._trial_structs is not None:
+            self.form_title_lbl.setText(
+                f"{self.form_title_lbl.text()}  —  TESTING (unsaved)"
+            )
         self.form_addr_lbl.setText(f"@ 0x{elem_addr:08x}")
 
         if chunk is None:
@@ -1508,9 +1525,14 @@ class MemStructFormApp(QMainWindow):
 
     # -- struct definition editing -------------------------------------
     # The C header (Player.h) is the layout source of truth, so every
-    # edit here ends by re-exporting the structs map over that header
-    # (with a .bak) -- mem_struct hot-reloads it, and the same file is
-    # what Ghidra parses. The dump itself is never written.
+    # *committed* edit here ends by re-exporting the structs map over
+    # that header (with a .bak) -- mem_struct hot-reloads it, and the
+    # same file is what Ghidra parses. The dump itself is never written.
+    #
+    # Testing mode is the exception: the editor dialog previews a trial
+    # structs map live in this window (modeless), and nothing is written
+    # to disk. _trial_structs holds the committed map while a preview is
+    # active; untick/Cancel/close restores it, Save commits for real.
 
     def _current_struct_name(self) -> Optional[str]:
         if not self.project.groups:
@@ -1520,13 +1542,99 @@ class MemStructFormApp(QMainWindow):
     def _saving_header(self) -> bool:
         return getattr(self, "_saving_struct_header", False)
 
-    def edit_struct_definition(self, field_name: Optional[str] = None) -> None:
+    def _connect_struct_editor(self, dialog: StructEditorDialog) -> None:
+        dialog.preview_changed.connect(self._apply_struct_preview)
+        dialog.preview_cleared.connect(self._revert_struct_preview)
+        dialog.closed.connect(lambda: self._on_struct_editor_closed(dialog))
+        dialog.testing_chk.toggled.connect(
+            lambda on: self._sync_struct_testing_chrome(dialog, on)
+        )
+        self._struct_editor = dialog
+
+    def _apply_struct_preview(self, trial: Dict[str, Any]) -> None:
+        if self._trial_structs is None:
+            self._trial_structs = copy_structs_map(self.project.structs_map)
+        self.project.structs_map = trial
+        self._form_signature = None
+        self._render_all(rebuild_table=True)
+        self.status_label.setText(
+            "Testing struct preview — unsaved; untick Testing or Cancel to revert, "
+            "Save to write the header"
+        )
+
+    def _revert_struct_preview(self) -> None:
+        if self._trial_structs is None:
+            return
+        self.project.structs_map = self._trial_structs
+        self._trial_structs = None
+        self._form_signature = None
+        self._render_all(rebuild_table=True)
+        self._sync_struct_testing_chrome_text()
+        self.status_label.setText("Struct testing preview reverted")
+
+    def _sync_struct_testing_chrome(self, dialog: Any, on: bool) -> None:
+        # form_title_lbl is re-set by every _render_form_only(); the
+        # TESTING suffix is (re)applied there via _testing_struct_active.
+        if hasattr(self, "btn_edit_struct"):
+            self.btn_edit_struct.setText("Testing\u2026" if on else "Edit Struct")
+            self.btn_edit_struct.setToolTip(
+                "Struct editor is in Testing mode \u2014 previewing unsaved changes. "
+                "Untick Testing (or Cancel) in the editor to revert, Save to commit."
+                if on
+                else "Define/rename/retype this struct's fields (writes the C header)"
+            )
+
+    def _sync_struct_testing_chrome_text(self) -> None:
+        if hasattr(self, "btn_edit_struct"):
+            self.btn_edit_struct.setText("Edit Struct")
+            self.btn_edit_struct.setToolTip(
+                "Define/rename/retype this struct's fields (writes the C header)"
+            )
+
+    def _on_struct_editor_closed(self, dialog: StructEditorDialog) -> None:
+        if self._struct_editor is dialog:
+            self._struct_editor = None
+        if dialog.preview_committed and dialog.accepted_structs is not None:
+            # Committed Save: header already written by the dialog.
+            # Drop the trial snapshot rather than reverting to it.
+            self._trial_structs = None
+            self.project.structs_map = dialog.accepted_structs
+            self._form_signature = None
+            self._render_all(rebuild_table=True)
+            self.status_label.setText(
+                f"Saved struct {dialog._struct_name} to "
+                f"{Path(self._header_path).name} (.bak kept)"
+            )
+        elif self._trial_structs is not None:
+            self._revert_struct_preview()
+        self._sync_struct_testing_chrome_text()
+
+    def _open_struct_editor(
+        self, *, field_name: Optional[str] = None, gap_start: Optional[int] = None
+    ) -> Optional[StructEditorDialog]:
+        """Create and show the editor modeless; ``closed`` cleans up.
+
+        Always modeless: with the editor open the main window must stay
+        interactive (that is the whole point of Testing mode -- preview
+        the trial layout, navigate records, check the datasheet). The
+        dialog's ``closed`` signal is the single cleanup point (commit
+        on Save, revert otherwise) regardless of how it ends. Returns
+        the dialog (already shown) or None if one is already open / no
+        struct is loaded.
+        """
+        if self._struct_editor is not None:
+            QMessageBox.information(
+                self,
+                "Struct editor open",
+                "Finish (Save/Cancel/close) the open Struct Editor first.",
+            )
+            return None
         st_name = self._current_struct_name()
         if not st_name or st_name not in self.project.structs_map:
             QMessageBox.information(
                 self, "No struct", "No struct is loaded for the current group."
             )
-            return
+            return None
         grp = self.project.groups[self.active_group_idx]
         stride = parse_int(grp["stride"]) if grp.get("stride") else None
         dialog = StructEditorDialog(
@@ -1536,52 +1644,27 @@ class MemStructFormApp(QMainWindow):
             stride=stride,
             header_path=self._header_path,
         )
+        self._connect_struct_editor(dialog)
         if field_name:
             dialog.select_field(field_name)
-        self._saving_struct_header = True  # dialog.save writes the header itself
-        try:
-            accepted = dialog.exec() == dialog.DialogCode.Accepted
-        finally:
-            self._saving_struct_header = False
-        if not accepted or dialog.accepted_structs is None:
-            return
-        self.project.structs_map = dialog.accepted_structs
-        self._form_signature = None
-        self._render_all(rebuild_table=True)
-        self.status_label.setText(
-            f"Saved struct {st_name} to {Path(self._header_path).name} (.bak kept)"
-        )
+        if gap_start is not None:
+            new_row = dialog.add_field("", gap_start, "u8")
+            dialog.table.setCurrentCell(new_row, 1)
+            dialog.table.scrollToItem(
+                dialog.table.item(new_row, 1),
+                dialog.table.ScrollHint.EnsureVisible,
+            )
+        dialog.setModal(False)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def edit_struct_definition(self, field_name: Optional[str] = None) -> None:
+        self._open_struct_editor(field_name=field_name)
 
     def _define_field_in_gap(self, start: int, end: int) -> None:
-        st_name = self._current_struct_name()
-        if not st_name:
-            return
-        grp = self.project.groups[self.active_group_idx]
-        stride = parse_int(grp["stride"])
-        dialog = StructEditorDialog(
-            self,
-            self.project.structs_map,
-            st_name,
-            stride=stride,
-            header_path=self._header_path,
-        )
-        new_row = dialog.add_field("", start, "u8")
-        dialog.table.setCurrentCell(new_row, 1)
-        dialog.table.scrollToItem(
-            dialog.table.item(new_row, 1),
-            dialog.table.ScrollHint.EnsureVisible,
-        )
-        self._saving_struct_header = True
-        try:
-            accepted = dialog.exec() == dialog.DialogCode.Accepted
-        finally:
-            self._saving_struct_header = False
-        if not accepted or dialog.accepted_structs is None:
-            return
-        self.project.structs_map = dialog.accepted_structs
-        self._form_signature = None
-        self._render_all(rebuild_table=True)
-        self.status_label.setText(f"Defined field in gap +0x{start:x}..+0x{end:x}")
+        self._open_struct_editor(gap_start=start)
 
     def _field_context_menu(self, kind: str, payload: Any, pos) -> None:
         """Right-click menu on a form row: inspect + copy helpers."""

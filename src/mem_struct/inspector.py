@@ -1,8 +1,10 @@
 """Byte conversions: what a run of raw bytes means as standard types.
 
-Rows combine big- and little-endian into one line ("u16: 6149 / 1304")
-so a full 8-byte selection fits in a single compact table. There is
-deliberately no "hex" row — the caller is already looking at the hex.
+Endianness is a single global choice (``endian``: ``">"`` big-endian,
+``"<"`` little-endian), defaulting to big-endian -- the GameCube
+dump is BE. Rows show ONE value in the chosen byte order rather than
+both, so reading them is unambiguous. There is deliberately no
+"hex" row — the caller is already looking at the hex.
 """
 
 import struct
@@ -12,13 +14,17 @@ from mem_struct.dump import MemoryImage
 
 
 def byte_conversions(
-    image: Optional[MemoryImage], data: bytes
+    image: Optional[MemoryImage],
+    data: bytes,
+    endian: str = ">",
 ) -> List[Tuple[str, str]]:
-    """Interpret ``data`` as the standard types it is long enough for.
+    """Interpret ``data`` as standard types in the given byte order.
 
-    A 1-byte selection (e.g. ``05``) yields only the 1-byte types;
-    wider selections add u16, then u32/f32/ptr, then u64/f64. When
-    ``data`` is longer than a type, its first bytes are used.
+    ``endian`` is a struct prefix: ``">"`` (big, the default) or
+    ``"<"`` (little). A 1-byte selection (e.g. ``05``) yields only
+    the 1-byte types; wider selections add u16, then u32/f32/ptr,
+    then u64/f64. When ``data`` is longer than a type, its first
+    bytes are used.
     """
     if not data:
         return [("(no bytes)", "")]
@@ -28,16 +34,18 @@ def byte_conversions(
         ("char", _char_repr(data[0])),
     ]
     if len(data) >= 2:
-        rows.extend(_two_byte_rows(data))
+        rows.extend(_two_byte_rows(data, endian))
     if len(data) >= 4:
-        rows.extend(_four_byte_rows(image, data))
+        rows.extend(_four_byte_rows(image, data, endian))
     if len(data) >= 8:
-        rows.extend(_eight_byte_rows(data))
+        rows.extend(_eight_byte_rows(data, endian))
     rows.append(("ascii", repr(_ascii_repr(data))))
     return rows
 
 
-def inspect_bytes(image: MemoryImage, title: str, addr: int, data: bytes) -> str:
+def inspect_bytes(
+    image: MemoryImage, title: str, addr: int, data: bytes, endian: str = ">"
+) -> str:
     """Plain-text report for copy-out (context menu "Copy inspector text").
 
     The interactive inspector pane shows ``byte_conversions`` for just
@@ -45,11 +53,12 @@ def inspect_bytes(image: MemoryImage, title: str, addr: int, data: bytes) -> str
     """
     if not data:
         return f"Inspector — {title}: (no bytes)"
-    lines = [f"Inspector — {title} @ 0x{addr:08x}  ({len(data)} bytes)"]
+    order = "big-endian" if endian == ">" else "little-endian"
+    lines = [f"Inspector — {title} @ 0x{addr:08x}  ({len(data)} bytes, {order})"]
     lines.extend(_byte_rows(addr, data))
     lines.append("Conversions (whole range):")
     lines.extend(
-        f"  {label}: {value}" for label, value in byte_conversions(image, data)
+        f"  {label}: {value}" for label, value in byte_conversions(image, data, endian)
     )
     return "\n".join(lines)
 
@@ -58,89 +67,42 @@ def _char_repr(byte: int) -> str:
     return f"{chr(byte)!r}" if 32 <= byte < 127 else f"\\x{byte:02x} (non-printable)"
 
 
-def _pair(be: object, le: object) -> str:
-    """'BE / LE' in one cell; identical values collapse to one."""
-    return str(be) if be == le else f"{be} / {le}"
+def _fmt_float(value: float) -> str:
+    return f"{value:.6g}"
 
 
-def _two_byte_rows(data: bytes) -> List[Tuple[str, str]]:
+def _two_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
     return [
-        (
-            "u16",
-            _pair(
-                struct.unpack(">H", data[:2])[0],
-                struct.unpack("<H", data[:2])[0],
-            ),
-        ),
-        (
-            "i16",
-            _pair(
-                struct.unpack(">h", data[:2])[0],
-                struct.unpack("<h", data[:2])[0],
-            ),
-        ),
-        (
-            "str16",
-            f"BE {_decode_str16(data, '>')!r} / LE {_decode_str16(data, '<')!r}",
-        ),
+        ("u16", str(struct.unpack(f"{endian}H", data[:2])[0])),
+        ("i16", str(struct.unpack(f"{endian}h", data[:2])[0])),
+        ("str16", repr(_decode_str16(data, endian))),
     ]
 
 
-def _four_byte_rows(image: Optional[MemoryImage], data: bytes) -> List[Tuple[str, str]]:
+def _four_byte_rows(
+    image: Optional[MemoryImage], data: bytes, endian: str
+) -> List[Tuple[str, str]]:
     return [
-        (
-            "u32",
-            _pair(
-                struct.unpack(">I", data[:4])[0],
-                struct.unpack("<I", data[:4])[0],
-            ),
-        ),
-        (
-            "i32",
-            _pair(
-                struct.unpack(">i", data[:4])[0],
-                struct.unpack("<i", data[:4])[0],
-            ),
-        ),
+        ("u32", str(struct.unpack(f"{endian}I", data[:4])[0])),
+        ("i32", str(struct.unpack(f"{endian}i", data[:4])[0])),
         (
             "f32",
-            _pair(
-                f"{struct.unpack('>f', data[:4])[0]:.6g}",
-                f"{struct.unpack('<f', data[:4])[0]:.6g}",
-            ),
+            _fmt_float(struct.unpack(f"{endian}f", data[:4])[0]),
         ),
         (
             "ptr",
-            "BE "
-            + _describe_pointer(image, struct.unpack(">I", data[:4])[0])
-            + "\nLE "
-            + _describe_pointer(image, struct.unpack("<I", data[:4])[0]),
+            _describe_pointer(image, struct.unpack(f"{endian}I", data[:4])[0]),
         ),
     ]
 
 
-def _eight_byte_rows(data: bytes) -> List[Tuple[str, str]]:
+def _eight_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
     return [
-        (
-            "u64",
-            _pair(
-                struct.unpack(">Q", data[:8])[0],
-                struct.unpack("<Q", data[:8])[0],
-            ),
-        ),
-        (
-            "i64",
-            _pair(
-                struct.unpack(">q", data[:8])[0],
-                struct.unpack("<q", data[:8])[0],
-            ),
-        ),
+        ("u64", str(struct.unpack(f"{endian}Q", data[:8])[0])),
+        ("i64", str(struct.unpack(f"{endian}q", data[:8])[0])),
         (
             "f64",
-            _pair(
-                f"{struct.unpack('>d', data[:8])[0]:.6g}",
-                f"{struct.unpack('<d', data[:8])[0]:.6g}",
-            ),
+            _fmt_float(struct.unpack(f"{endian}d", data[:8])[0]),
         ),
     ]
 

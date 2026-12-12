@@ -33,9 +33,10 @@ Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 
 There is no top toolbar either: the Load actions (Structs JSON, C
 Header, Project JSON, Reload Defaults, RAM Dump under **File**),
-Raw Gaps / Hex View, pane toggles and the collapsible
+Raw Gaps / Hex View, pane toggles, the collapsible
 **Datasheet** (under **View** — hiding it gives the form the full
-column height), and
+column height) and the inspector **Big-/Little-Endian** choice
+(under **View**, mirrored by BE/LE buttons in the inspector pane), and
 Set Mem Base (under **Memory**, prompts for the address) live in
 the **native macOS menu bar at the top of the screen** — outside
 the window, so they cost no window height at all. The bottom strip
@@ -92,8 +93,11 @@ where you click one byte (or shift-click for a range) and the table
 below converts *exactly those bytes* to the standard types they're
 long enough for — `05` gives u8/i8/char, a 4-byte selection also
 gives u32/i32/f32 and pointer candidates dereferenced against the
-dump (str16/ascii). Big- and little-endian share a row
-(`u16: 6149 / 1304`), so a full selection fits without scrolling.
+dump (str16/ascii). Conversions use one global byte order —
+big-endian by default (the GameCube dump is BE), switchable to
+little-endian via View → Little-Endian or the BE/LE buttons in the
+inspector header — so each row shows a single value
+(`u16: 6149`) instead of a BE/LE pair.
 The pane retargets when you click another row, and can be hidden
 with its ✕ button. Records copy out as TSV (buttons, Ctrl+C,
 context menus).

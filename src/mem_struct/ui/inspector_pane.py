@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -32,14 +33,18 @@ class InspectorPane(QGroupBox):
 
     Each byte is a clickable cell in a compact grid: click selects one
     byte, shift-click extends the selection to a range. The compact
-    conversions table below always shows the standard-type
-    interpretations (BE and LE combined per row) for exactly the
-    selected bytes, so selecting ``05`` shows just the 1-byte types.
+    conversions table below shows the standard-type interpretations
+    for exactly the selected bytes in the pane's chosen byte order
+    (big-endian by default; toggle BE/LE in the pane header or the
+    View menu), so selecting ``05`` shows just the 1-byte types.
     """
 
     # Emitted by the ✕ button only (not by external setVisible calls), so
     # the owner can sync its collapse toggle without a feedback loop.
     closed = Signal()
+    # Emitted (">"/"<") when the BE/LE toggle changes, so the owner can
+    # mirror it in the View menu.
+    endian_changed = Signal(str)
 
     def __init__(
         self,
@@ -53,6 +58,7 @@ class InspectorPane(QGroupBox):
         self._data: bytes = b""
         self._anchor: Optional[int] = None
         self._selected: Tuple[int, int] = (0, 0)  # inclusive byte indices
+        self._endian: str = ">"  # struct prefix: ">" big- / "<" little-endian
         self._cells: List[QPushButton] = []
         self._columns = 1
         self.setMinimumWidth(248)
@@ -62,19 +68,57 @@ class InspectorPane(QGroupBox):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.addWidget(self._build_title_label())
+        layout.addLayout(self._build_title_row())
         layout.addWidget(self._build_byte_grid())
         layout.addWidget(self._build_selection_label())
         layout.addWidget(self._build_conversions_table(), stretch=1)
         layout.addLayout(self._build_buttons())
 
-    def _build_title_label(self) -> QLabel:
+    def _build_title_row(self) -> QHBoxLayout:
+        """Title label plus a compact BE/LE toggle (global byte order)."""
         self.title_lbl = QLabel("Click a field or raw/unset row to explore its bytes")
         self.title_lbl.setWordWrap(True)
         self.title_lbl.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        return self.title_lbl
+        row = QHBoxLayout()
+        row.addWidget(self.title_lbl, stretch=1)
+        self._endian_group = QButtonGroup(self)
+        self._endian_group.setExclusive(True)
+        self.btn_endian_be = QPushButton("BE")
+        self.btn_endian_be.setCheckable(True)
+        self.btn_endian_be.setChecked(True)
+        self.btn_endian_be.setToolTip("Big-endian conversions")
+        self.btn_endian_le = QPushButton("LE")
+        self.btn_endian_le.setCheckable(True)
+        self.btn_endian_le.setToolTip("Little-endian conversions")
+        for btn in (self.btn_endian_be, self.btn_endian_le):
+            btn.setFixedSize(30, 22)
+            self._endian_group.addButton(btn)
+            row.addWidget(btn)
+        self._endian_group.buttonClicked.connect(self._on_endian_button)
+        return row
+
+    def _on_endian_button(self, button) -> None:
+        self.set_endian(">" if button is self.btn_endian_be else "<")
+
+    def set_endian(self, endian: str, *, emit: bool = True) -> None:
+        """Set the conversion byte order (">" big / "<" little)."""
+        self._endian = endian
+        be = self.btn_endian_be if endian == ">" else self.btn_endian_le
+        for btn in (self.btn_endian_be, self.btn_endian_le):
+            btn.blockSignals(True)
+            btn.setChecked(btn is be)
+            btn.blockSignals(False)
+        if self._data:
+            start, end = self._selected
+            self._select(start, end)
+        if emit:
+            self.endian_changed.emit(endian)
+
+    @property
+    def endian(self) -> str:
+        return self._endian
 
     def _build_byte_grid(self) -> QWidget:
         self._grid = QGridLayout()
@@ -216,7 +260,7 @@ class InspectorPane(QGroupBox):
         self._refresh_table(self._data[start : end + 1])
 
     def _refresh_table(self, data: bytes) -> None:
-        rows = byte_conversions(self._image, data)
+        rows = byte_conversions(self._image, data, self._endian)
         self.table.setRowCount(len(rows))
         for r, (label, value) in enumerate(rows):
             self.table.setItem(r, 0, QTableWidgetItem(label))
@@ -230,7 +274,7 @@ class InspectorPane(QGroupBox):
         text = "\n".join(
             f"{label}: {value}"
             for label, value in byte_conversions(
-                self._image, self._data[start : end + 1]
+                self._image, self._data[start : end + 1], self._endian
             )
         )
         self._copy(text)

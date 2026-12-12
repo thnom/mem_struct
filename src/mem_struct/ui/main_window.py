@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QBrush,
     QColor,
     QFont,
@@ -120,6 +121,7 @@ class MemStructFormApp(QMainWindow):
         # Unified selection key: "field:<name>" or "raw:<start>:<end>"
         # (offsets within the record). Lets [RAW] gaps highlight too.
         self._selected_key: Optional[str] = None
+        self._endian: str = ">"  # inspector conversions: ">" BE / "<" LE
         self._syncing_selection: bool = False
         self._view_mode: str = "grid"  # "list" or "grid" (grid is the default)
         self._header_expanded: bool = False  # record-details header starts collapsed
@@ -274,6 +276,13 @@ class MemStructFormApp(QMainWindow):
         act(file_menu, "Load RAM Dump\u2026", self.load_dump_file)
 
         view_menu = bar.addMenu("View")
+        self._build_view_menu(view_menu, act)
+
+        mem_menu = bar.addMenu("Memory")
+        self.act_mem_base = act(mem_menu, "Set Mem Base\u2026", self.apply_mem_base)
+        self._update_mem_base_action()
+
+    def _build_view_menu(self, view_menu, act) -> None:
         self.act_show_raw = act(
             view_menu,
             "Raw Gaps",
@@ -324,10 +333,29 @@ class MemStructFormApp(QMainWindow):
             checked=True,
         )
         self.act_datasheet.setToolTip("Show/Hide the datasheet table below the form")
-
-        mem_menu = bar.addMenu("Memory")
-        self.act_mem_base = act(mem_menu, "Set Mem Base\u2026", self.apply_mem_base)
-        self._update_mem_base_action()
+        view_menu.addSeparator()
+        endian_group = QActionGroup(self)
+        endian_group.setExclusive(True)
+        self.act_endian_be = act(
+            view_menu,
+            "Big-Endian (Inspector)",
+            lambda _c=False: self._set_endian(">"),
+            checkable=True,
+            checked=True,
+        )
+        self.act_endian_le = act(
+            view_menu,
+            "Little-Endian (Inspector)",
+            lambda _c=False: self._set_endian("<"),
+            checkable=True,
+            checked=False,
+        )
+        endian_group.addAction(self.act_endian_be)
+        endian_group.addAction(self.act_endian_le)
+        self.act_endian_be.setToolTip("Inspector conversions in big-endian byte order")
+        self.act_endian_le.setToolTip(
+            "Inspector conversions in little-endian byte order"
+        )
 
     def _update_mem_base_action(self) -> None:
         if hasattr(self, "act_mem_base"):
@@ -424,6 +452,7 @@ class MemStructFormApp(QMainWindow):
         self._inspector.setObjectName("inspectorPane")
         self._inspector.hide()
         self._inspector.closed.connect(self._on_inspector_closed)
+        self._inspector.endian_changed.connect(self._on_endian_changed)
         self._left_split.addWidget(self._inspector)
         self._left_split.setSizes([420, 0])
         left_layout.addWidget(self._left_split, stretch=1)
@@ -513,6 +542,24 @@ class MemStructFormApp(QMainWindow):
         self._datasheet_collapsed = not checked
         if hasattr(self, "act_datasheet"):
             self._sync_menu_check(self.act_datasheet, checked)
+
+    def _set_endian(self, endian: str) -> None:
+        """Set the global inspector byte order (View menu driver)."""
+        self._endian = endian
+        self._sync_endian_actions()
+        if self._inspector is not None:
+            self._inspector.set_endian(endian, emit=False)
+
+    def _on_endian_changed(self, endian: str) -> None:
+        """Mirror an inspector-pane BE/LE toggle into the View menu."""
+        self._endian = endian
+        self._sync_endian_actions()
+
+    def _sync_endian_actions(self) -> None:
+        if not hasattr(self, "act_endian_be"):
+            return
+        self._sync_menu_check(self.act_endian_be, self._endian == ">")
+        self._sync_menu_check(self.act_endian_le, self._endian == "<")
 
     def _on_vsplit_moved(self, _pos: int, _index: int) -> None:
         """Splitter drags that collapse/expand the datasheet sync the menu."""
@@ -1416,7 +1463,7 @@ class MemStructFormApp(QMainWindow):
         )
         menu.addAction("Copy inspector text").triggered.connect(
             lambda: self._copy_to_clipboard(
-                inspect_bytes(self.project.image, title, addr, raw),
+                inspect_bytes(self.project.image, title, addr, raw, self._endian),
                 "Copied inspector text",
             )
         )

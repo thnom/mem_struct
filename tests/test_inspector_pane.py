@@ -55,8 +55,9 @@ def test_range_selection_and_retarget(app: QApplication) -> None:
     pane._on_cell_clicked(3)
     assert pane.selected_range == (0, 3)
     assert pane.selected_bytes() == GAP[:4]
-    # BE / LE combined into one row.
-    assert table_rows(pane)["u32"] == "402980926 / 1040188696"
+    # Big-endian by default: a single value, no dual readout.
+    assert table_rows(pane)["u32"] == "402980926"
+    assert "/" not in table_rows(pane)["u32"]
 
     pane.set_data("other", 0x80000020, b"\x05")
     assert pane.selected_bytes() == b"\x05"
@@ -133,4 +134,36 @@ def test_grid_rewraps_on_resize(app: QApplication) -> None:
     app.processEvents()  # let deleted narrow cells clear
     wide = {pane._grid.getItemPosition(i)[0] for i in range(pane._grid.count())}
     assert wide == {0}
+    pane.close()
+
+
+def test_pane_endian_toggle_switches_values(app: QApplication) -> None:
+    pane = make_pane()
+    pane.set_data("gap", 0x80000018, GAP)
+    pane._select(0, 3)  # >=2 bytes so u16/str16 rows appear
+    assert pane.endian == ">"
+    assert table_rows(pane)["u16"] == "6149"  # bytes 18 05, big-endian
+    # Toggle via the LE button: values flip, buttons + signal follow.
+    seen = []
+    pane.endian_changed.connect(seen.append)
+    pane.btn_endian_le.click()
+    app.processEvents()
+    assert pane.endian == "<"
+    assert pane.btn_endian_le.isChecked() and not pane.btn_endian_be.isChecked()
+    assert table_rows(pane)["u16"] == "1304"
+    assert seen == ["<"]
+    pane.btn_endian_be.click()
+    app.processEvents()
+    assert table_rows(pane)["u16"] == "6149"
+    pane.close()
+
+
+def test_pane_set_endian_programmatic(app: QApplication) -> None:
+    pane = make_pane()
+    pane.set_data("gap", 0x80000018, GAP)
+    pane._select(0, 3)
+    pane.set_endian("<", emit=False)
+    assert pane.endian == "<"
+    assert pane.btn_endian_le.isChecked()
+    assert table_rows(pane)["u16"] == "1304"
     pane.close()

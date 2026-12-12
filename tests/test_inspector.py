@@ -23,19 +23,36 @@ def test_single_byte_conversions() -> None:
 
 
 def test_four_byte_conversions() -> None:
-    rows = dict(byte_conversions(None, bytes.fromhex("0000004a")))
-    assert rows["u32"] == "74 / 1241513984"
+    data = bytes.fromhex("0000004a")
+    rows = dict(byte_conversions(None, data))  # default: big-endian
+    assert rows["u32"] == "74"
     assert rows["u16"] == "0"
-    assert rows["ptr"].startswith("BE 0x0000004a")
+    assert rows["ptr"] == "0x0000004a"
     assert "f32" in rows
+    # Little-endian: single values in the other byte order, no duals.
+    rows_le = dict(byte_conversions(None, data, "<"))
+    assert rows_le["u32"] == "1241513984"
+    assert rows_le["ptr"] == "0x4a000000"
+    assert "/" not in rows_le["u32"]
+
+
+def test_endian_is_a_single_value_not_a_pair() -> None:
+    data = bytes.fromhex("1805")  # BE u16 = 0x1805, LE = 0x0518
+    assert dict(byte_conversions(None, data))["u16"] == "6149"
+    assert dict(byte_conversions(None, data, "<"))["u16"] == "1304"
+    assert "/" not in dict(byte_conversions(None, data))["u16"]
 
 
 def test_inspect_bytes_report() -> None:
     image = MemoryImage(bytes(0x1000), 0x80000000)
     text = inspect_bytes(image, "raw gap", 0x80000010, ROBBIE_GAP)
-    assert "Inspector — raw gap @ 0x80000010  (8 bytes)" in text
-    assert "u16: 6149 / 1304" in text  # BE / LE on one row
-    assert "u32: 402980926 / 1040188696" in text
+    assert "Inspector — raw gap @ 0x80000010  (8 bytes, big-endian)" in text
+    assert "u16: 6149" in text  # big-endian by default, single value
+    assert "u32: 402980926" in text
+    assert "big-endian" in text
+    text_le = inspect_bytes(image, "raw gap", 0x80000010, ROBBIE_GAP, "<")
+    assert "u16: 1304" in text_le
+    assert "little-endian" in text_le
     assert "ascii:" in text
 
 

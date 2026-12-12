@@ -229,6 +229,18 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert window.act_show_hex.isCheckable()
     assert window.act_show_hex.text() == "Hex View"
     assert "0x80000000" in window.act_mem_base.text()
+    # Global inspector byte order: BE by default, exclusive menu radios.
+    assert window.act_endian_be.isChecked() and not window.act_endian_le.isChecked()
+    assert "Big-Endian" in window.act_endian_be.text()
+    assert "Little-Endian" in window.act_endian_le.text()
+    window.act_endian_le.trigger()
+    app.processEvents()
+    assert window._endian == "<" and window._inspector.endian == "<"
+    assert window.act_endian_le.isChecked() and not window.act_endian_be.isChecked()
+    assert window._inspector.btn_endian_le.isChecked()
+    window.act_endian_be.trigger()
+    app.processEvents()
+    assert window._endian == ">" and window._inspector.endian == ">"
     # The clicks above opened the inspector; hide it to restore the
     # initial state asserted below.
     window._toggle_inspector(False)

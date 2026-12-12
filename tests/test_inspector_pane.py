@@ -263,7 +263,10 @@ def test_partial_read_flagged_in_tooltip_and_note(app: QApplication) -> None:
     pane._shift_held = lambda: True  # type: ignore[method-assign]
     pane._on_cell_clicked(2)  # select 00 08 40
     assert pane._ignored_lbl.isVisible()
-    assert pane._ignored_lbl.text() == "italic = partial read \u2014 hover a value for details"
+    assert (
+        pane._ignored_lbl.text()
+        == "italic = partial read \u2014 hover a value for details"
+    )
     cell = None
     for r in range(pane.table.rowCount()):
         for c0 in (0, 2):

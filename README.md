@@ -31,6 +31,14 @@ Defaults are loaded from `data/`:
 Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 (debounced 250 ms, selection preserved).
 
+The form view toggles between **List view** (one field per row) and
+**Grid view** (Football Manager-style label/value pairs side by side:
+`Stat 1 | Value | Stat 3 | Value`), which fits ~30 fields without
+scrolling. In grid view every Description column shares the same
+computed width and every Value column stretches equally. Field clicks,
+right-click menus, the inspector pane, and Hex view behave the same in
+both views.
+
 ## Per-field formatting (`formats` overrides)
 
 - `fmt`: `dec`/`hex`/`float`/`ptr`, or a string format that

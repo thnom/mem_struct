@@ -194,9 +194,10 @@ class InspectorPane(QGroupBox):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(20)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        # Conversion cells are display-only, like the main grid's
-        # label/value cells: not selectable (copy via the buttons).
-        self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        # Conversion cells are selectable/copyable, like the main
+        # grid's label/value cells.
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
         apply_selection_palette(self.table)
         self.table.setFont(mono_font(10))
         return self.table
@@ -321,7 +322,7 @@ class InspectorPane(QGroupBox):
             label_item = QTableWidgetItem(label)
             value_item = QTableWidgetItem(value)
             for item in (label_item, value_item):
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsSelectable)
             if not available and data:
                 for item in (label_item, value_item):
                     item.setForeground(QColor(grey))

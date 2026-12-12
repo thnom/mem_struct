@@ -559,3 +559,36 @@ def test_informative_labels_are_selectable_consistently(
             found.append(selectable(lbl))
     assert found and all(found)
     window.close()
+
+
+def test_grid_cells_selectable_like_inspector(app: QApplication, tmp_path: Path) -> None:
+    """Main grid label/value cells are selectable/copyable (click still selects field)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTableWidget
+
+    import mem_struct.ui.main_window as mw
+
+    seed_project(tmp_path)
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    window.show()
+    app.processEvents()
+    assert window.grid_table.selectionMode() != QTableWidget.SelectionMode.NoSelection
+    seen = 0
+    for r in range(window.grid_table.rowCount()):
+        for c in range(window.grid_table.columnCount()):
+            item = window.grid_table.item(r, c)
+            if item is not None and item.text():
+                assert item.flags() & Qt.ItemFlag.ItemIsSelectable, (r, c)
+                seen += 1
+    assert seen == 2 * len(window._grid_rows)
+    # Field click behaviour (yellow highlight via _selected_key) still works.
+    _kind, pay, vitem = next(x for x in window._grid_rows if x[0] == "field")
+    window._on_grid_item_clicked(window.grid_table.item(vitem.row(), vitem.column()))
+    app.processEvents()
+    assert window._selected_key == f"field:{pay['name']}"
+    window.close()

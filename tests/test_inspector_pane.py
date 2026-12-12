@@ -284,8 +284,8 @@ def test_partial_read_flagged_in_tooltip_and_note(app: QApplication) -> None:
     pane.close()
 
 
-def test_conversion_cells_are_not_selectable(app: QApplication) -> None:
-    """Inspector u8/i8/... cells match the main grid: display-only."""
+def test_conversion_cells_are_selectable(app: QApplication) -> None:
+    """Inspector u8/i8/... cells selectable — matching the main grid."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QTableWidget
 
@@ -293,10 +293,13 @@ def test_conversion_cells_are_not_selectable(app: QApplication) -> None:
     pane.show()
     pane.set_data("gap", 0x80000010, GAP)
     app.processEvents()
-    assert pane.table.selectionMode() == QTableWidget.SelectionMode.NoSelection
+    assert pane.table.selectionMode() != QTableWidget.SelectionMode.NoSelection
+    seen = 0
     for r in range(pane.table.rowCount()):
         for c in range(pane.table.columnCount()):
             item = pane.table.item(r, c)
             if item is not None and item.text():
-                assert not (item.flags() & Qt.ItemFlag.ItemIsSelectable), (r, c)
+                assert item.flags() & Qt.ItemFlag.ItemIsSelectable, (r, c)
+                seen += 1
+    assert seen == 28  # 14 types x (label + value)
     pane.close()

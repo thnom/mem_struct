@@ -740,7 +740,16 @@ class MemStructFormApp(QMainWindow):
         self.grid_table.verticalHeader().setDefaultSectionSize(22)
         self.grid_table.setShowGrid(False)
         self.grid_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.grid_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        # Cells are selectable/copyable (labels included), like the
+        # inspector conversions; field selection still drives the
+        # yellow highlight via itemClicked, independent of Qt's own.
+        self.grid_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self.grid_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectItems
+        )
+        apply_selection_palette(self.grid_table)
         self.grid_table.setStyleSheet("QTableWidget { border: none; }")
         self.grid_table.itemClicked.connect(self._on_grid_item_clicked)
         self.grid_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -981,7 +990,7 @@ class MemStructFormApp(QMainWindow):
         self, text: str, max_lab: int, shaded: bool = False
     ) -> QTableWidgetItem:
         item = QTableWidgetItem(text)
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsSelectable)
         item.setTextAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -998,7 +1007,7 @@ class MemStructFormApp(QMainWindow):
         shaded: bool = False,
     ) -> QTableWidgetItem:
         item = QTableWidgetItem(val_str)
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsSelectable)
         item.setFont(font)
         item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
         item.setToolTip(val_str)

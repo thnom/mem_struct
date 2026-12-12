@@ -177,7 +177,7 @@ def test_pane_endian_toggle_switches_values(app: QApplication) -> None:
     pane.set_data("gap", 0x80000018, GAP)
     pane._select(0, 3)  # >=2 bytes so u16/str16 rows appear
     assert pane.endian == ">"
-    assert table_rows(pane)["u16"] == "6149"  # bytes 18 05, big-endian
+    assert table_rows(pane)["u16"] == "62"  # tail bytes 00 3e, big-endian
     # Toggle via the LE button: values flip, buttons + signal follow.
     seen = []
     pane.endian_changed.connect(seen.append)
@@ -185,11 +185,11 @@ def test_pane_endian_toggle_switches_values(app: QApplication) -> None:
     app.processEvents()
     assert pane.endian == "<"
     assert pane.btn_endian_le.isChecked() and not pane.btn_endian_be.isChecked()
-    assert table_rows(pane)["u16"] == "1304"
+    assert table_rows(pane)["u16"] == "15872"  # 0x3e00 little-endian tail
     assert seen == ["<"]
     pane.btn_endian_be.click()
     app.processEvents()
-    assert table_rows(pane)["u16"] == "6149"
+    assert table_rows(pane)["u16"] == "62"
     pane.close()
 
 
@@ -200,7 +200,7 @@ def test_pane_set_endian_programmatic(app: QApplication) -> None:
     pane.set_endian("<", emit=False)
     assert pane.endian == "<"
     assert pane.btn_endian_le.isChecked()
-    assert table_rows(pane)["u16"] == "1304"
+    assert table_rows(pane)["u16"] == "15872"  # LE tail 00 3e -> 0x3e00
     pane.close()
 
 

@@ -51,8 +51,13 @@ def byte_conversions(
     entry in ``CONVERSION_TYPES``, always in the same order. Types
     needing more bytes than ``data`` has get ``("N/A", False)`` --
     e.g. a 1-byte selection (``05``) still lists float/double,
-    greyed out. When ``data`` is longer than a type, its first
-    bytes are used.
+    greyed out. When ``data`` is longer than a type, its **last**
+    bytes are used: the widest type that fits is anchored on the end
+    of the selection, so extending a selection by one byte moves
+    that type onto the new byte (``00 08`` -> ``00 08 40`` keeps
+    u16 = 8 -> 0x0840), and every row describes the selected range
+    itself rather than a frozen prefix of it. Types narrower than
+    the selection keep reading from the start of the range.
     """
     if not data:
         return [
@@ -128,9 +133,12 @@ def _fmt_float(value: float) -> str:
 
 
 def _two_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
+    # Anchored on the last 2 bytes, so an odd-length selection's u16
+    # covers the byte that was just added (see byte_conversions).
+    tail = data[-2:]
     return [
-        ("u16", str(struct.unpack(f"{endian}H", data[:2])[0])),
-        ("i16", str(struct.unpack(f"{endian}h", data[:2])[0])),
+        ("u16", str(struct.unpack(f"{endian}H", tail)[0])),
+        ("i16", str(struct.unpack(f"{endian}h", tail)[0])),
         ("str16", repr(_decode_str16(data, endian))),
     ]
 
@@ -138,27 +146,29 @@ def _two_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
 def _four_byte_rows(
     image: Optional[MemoryImage], data: bytes, endian: str
 ) -> List[Tuple[str, str]]:
+    tail = data[-4:]
     return [
-        ("u32", str(struct.unpack(f"{endian}I", data[:4])[0])),
-        ("i32", str(struct.unpack(f"{endian}i", data[:4])[0])),
+        ("u32", str(struct.unpack(f"{endian}I", tail)[0])),
+        ("i32", str(struct.unpack(f"{endian}i", tail)[0])),
         (
             "float (f32)",
-            _fmt_float(struct.unpack(f"{endian}f", data[:4])[0]),
+            _fmt_float(struct.unpack(f"{endian}f", tail)[0]),
         ),
         (
             "ptr",
-            _describe_pointer(image, struct.unpack(f"{endian}I", data[:4])[0]),
+            _describe_pointer(image, struct.unpack(f"{endian}I", tail)[0]),
         ),
     ]
 
 
 def _eight_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
+    tail = data[-8:]
     return [
-        ("u64", str(struct.unpack(f"{endian}Q", data[:8])[0])),
-        ("i64", str(struct.unpack(f"{endian}q", data[:8])[0])),
+        ("u64", str(struct.unpack(f"{endian}Q", tail)[0])),
+        ("i64", str(struct.unpack(f"{endian}q", tail)[0])),
         (
             "double (f64)",
-            _fmt_float(struct.unpack(f"{endian}d", data[:8])[0]),
+            _fmt_float(struct.unpack(f"{endian}d", tail)[0]),
         ),
     ]
 

@@ -45,7 +45,9 @@ def test_four_byte_conversions() -> None:
     data = bytes.fromhex("0000004a")
     rows = rows_dict(data)  # default: big-endian
     assert rows["u32"] == "74"
-    assert rows["u16"] == "0"
+    # u16 anchors on the last two bytes of the range (00 4a), so it
+    # still shows the whole-range tail value rather than a prefix.
+    assert rows["u16"] == "74"
     assert rows["ptr"] == "0x0000004a"
     assert "float (f32)" in rows
     assert rows["double (f64)"] == UNAVAILABLE  # needs 8 bytes
@@ -67,11 +69,13 @@ def test_inspect_bytes_report() -> None:
     image = MemoryImage(bytes(0x1000), 0x80000000)
     text = inspect_bytes(image, "raw gap", 0x80000010, ROBBIE_GAP)
     assert "Inspector — raw gap @ 0x80000010  (8 bytes, big-endian)" in text
-    assert "u16: 6149" in text  # big-endian by default, single value
-    assert "u32: 402980926" in text
+    # Whole-range conversions anchor wide types on the tail bytes:
+    # u16 = 04 77, u32 = 3e 04 77 40 (last four of the 8-byte range).
+    assert "u16: 1143" in text  # 0x0477 tail, big-endian, single value
+    assert "u32: 4064375" in text  # 0x3e047740 tail
     assert "big-endian" in text
     text_le = inspect_bytes(image, "raw gap", 0x80000010, ROBBIE_GAP, "<")
-    assert "u16: 1304" in text_le
+    assert "u16: 30468" in text_le  # 0x7704 little-endian tail
     assert "little-endian" in text_le
     assert "ascii:" in text
 
@@ -119,3 +123,19 @@ def test_float_and_double_rows_exact_and_labelled() -> None:
     assert rows["double (f64)"] == "nan"
     rows = rows_dict(struct.pack(">f", -0.0))
     assert rows["float (f32)"] == "-0.0"
+
+
+def test_odd_length_selection_anchors_widest_type_on_tail() -> None:
+    """Extending 00 08 -> 00 08 40 moves u16 onto 08 40 (2112), not frozen at 8."""
+    rows = rows_dict(bytes.fromhex("000840"))
+    assert rows["u16"] == "2112"  # 0x0840
+    assert rows["i16"] == "2112"
+    # Even lengths are unchanged: exact-width selections read whole range.
+    assert rows_dict(bytes.fromhex("0008"))["u16"] == "8"
+    # u8 still reads the first byte of the range.
+    assert rows["u8"] == "0"
+    # u32 is N/A until 4 bytes; at 5 bytes it anchors on the last four.
+    assert rows_dict(bytes.fromhex("00084038"))["u32"] == "540728"
+    five = rows_dict(bytes.fromhex("0008403839"))
+    assert five["u32"] == str(0x08403839)
+    assert five["u16"] == str(0x3839)

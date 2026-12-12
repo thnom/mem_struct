@@ -42,9 +42,10 @@ shows just the group title/address, the List/Grid icon toggles, and
 Copy Record; expanded it also shows the record-bytes and selected-field
 hex detail rows. Giving the fields the full height matters — the view
 toggles between **Grid view** (the default: a compact table of
-Football Manager-style label/value pairs side by side —
-`Stat 1 | Value | Stat 3 | Value`, ⊞ icon, dense 22px rows with no
-per-field button gaps) and **List view** (one field per row, ☰ icon).
+Football Manager-style label/value pairs side by side, filled
+column-major — down the left column, then the right:
+`Stat 1 | Value | Stat 16 | Value` / `Stat 2 | Value | Stat 17 …`,
+⊞ icon, dense 22px rows with no per-field button gaps) and **List view** (one field per row, ☰ icon).
 Grid fits ~30 fields without scrolling; both Description columns share
 one computed width and both Value columns stretch equally. Field
 clicks, right-click menus, the inspector pane, and Hex view behave the

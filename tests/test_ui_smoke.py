@@ -113,6 +113,21 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert window.grid_table.verticalHeader().defaultSectionSize() <= 24
     entry_count = len(window._form_entries)
     assert window.grid_table.rowCount() == (entry_count + 1) // 2
+    # Column-major fill: left column top-to-bottom first, then right
+    # (down, then up) -- item order in _grid_rows is logical field order.
+    positions = {}
+    for idx, (_k, _pay, vitem) in enumerate(window._grid_rows):
+        positions[idx] = (vitem.row(), vitem.column())
+    rows_n = window.grid_table.rowCount()
+    assert positions[0] == (0, 1)
+    if entry_count > 2:
+        assert positions[1] == (1, 1)  # straight down the left column
+        assert positions[2] == (2, 1) if rows_n > 2 else positions[2] == (0, 3)
+    if entry_count > rows_n:
+        assert positions[rows_n] == (0, 3)  # wraps to top of right column
+    # Click routing follows the same column-major mapping.
+    for idx, (r, c) in positions.items():
+        assert window._grid_index(r, c) == idx
     window._set_view_mode("list")
     app.processEvents()
     assert window.scroll.isVisible() and not window.grid_table.isVisible()

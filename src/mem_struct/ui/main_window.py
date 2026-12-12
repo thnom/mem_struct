@@ -803,12 +803,19 @@ class MemStructFormApp(QMainWindow):
             item.setForeground(QBrush(Qt.GlobalColor.gray))
         return item
 
+    def _grid_index(self, row: int, col: int) -> int:
+        """Column-major grid order: fill down the left pair column
+        first, then the right (Item 3 below Item 2, Item 4 under
+        Item 1's column-mate... i.e. 1,2,3 down then 4,5,6)."""
+        rows = self.grid_table.rowCount()
+        return (col // 2) * rows + row
+
     def _on_grid_item_clicked(self, item: QTableWidgetItem) -> None:
         """Value-cell click in the grid table: same as a list field click."""
         row, col = item.row(), item.column()
         if col % 2 == 0:  # label cells are inert
             return
-        idx = row * 2 + col // 2
+        idx = self._grid_index(row, col)
         if idx >= len(self._grid_rows):
             return
         kind, payload, _item = self._grid_rows[idx]
@@ -839,7 +846,7 @@ class MemStructFormApp(QMainWindow):
         item = self.grid_table.itemAt(pos)
         if item is None or item.column() % 2 == 0:
             return
-        idx = item.row() * 2 + item.column() // 2
+        idx = self._grid_index(item.row(), item.column())
         if idx >= len(self._grid_rows):
             return
         kind, payload, _item = self._grid_rows[idx]
@@ -899,7 +906,8 @@ class MemStructFormApp(QMainWindow):
 
         Both Description columns get the widest label's width; both Value
         columns stretch equally. Value cells keep their field's payload in
-        _grid_rows so clicks/context menus behave like the list view.
+        _grid_rows (in logical field order) so clicks and
+        context menus behave like the list view.
         """
         self._grid_rows = []
         font = QFont("Monospace", 10)
@@ -925,7 +933,9 @@ class MemStructFormApp(QMainWindow):
                     c, QHeaderView.ResizeMode.Stretch
                 )
             for i, (kind, payload, label, val_str, field_hex) in enumerate(computed):
-                row, pair = divmod(i, n_pairs)
+                # Column-major: first column fills top-to-bottom, then
+                # the second -- so scanning goes down, then up, across.
+                pair, row = divmod(i, rows)
                 lcol, vcol = pair * 2, pair * 2 + 1
                 self.grid_table.setItem(
                     row, lcol, self._grid_label_item(f"{label}:", max_lab)

@@ -649,6 +649,9 @@ def test_datasheet_sort_keeps_array_index(app: QApplication, tmp_path: Path) -> 
         return [window.datasheet.verticalHeaderItem(r).text() for r in range(3)]
 
     assert vheader() == ["0", "1", "2"]
+    # No sort arrow until a column is sorted.
+    header = window.datasheet.horizontalHeader()
+    assert header.isSortIndicatorShown() and header.sortIndicatorSection() == -1
     weight_col = next(
         c
         for c in range(window.datasheet.columnCount())
@@ -657,6 +660,10 @@ def test_datasheet_sort_keeps_array_index(app: QApplication, tmp_path: Path) -> 
     # Ascending by displayed weight (170, 240, 330): records 1, 2, 0.
     window._on_datasheet_header_clicked(weight_col)
     app.processEvents()
+    from PySide6.QtCore import Qt as _Qt
+
+    assert header.sortIndicatorSection() == weight_col
+    assert header.sortIndicatorOrder() == _Qt.SortOrder.AscendingOrder
     assert window._datasheet_order == [1, 2, 0]
     assert vheader() == ["1", "2", "0"]
     assert col_text("Weight above 150 lbs") == ["170", "240", "330"]
@@ -670,9 +677,12 @@ def test_datasheet_sort_keeps_array_index(app: QApplication, tmp_path: Path) -> 
     # Descending, then unsort back to array order.
     window._on_datasheet_header_clicked(weight_col)
     app.processEvents()
+    assert header.sortIndicatorSection() == weight_col
+    assert header.sortIndicatorOrder() == _Qt.SortOrder.DescendingOrder
     assert window._datasheet_order == [0, 2, 1]
     window._on_datasheet_header_clicked(weight_col)
     app.processEvents()
+    assert header.sortIndicatorSection() == -1
     assert window._datasheet_order == [0, 1, 2] and vheader() == ["0", "1", "2"]
     window.close()
 

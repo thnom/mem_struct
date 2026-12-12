@@ -808,6 +808,9 @@ class MemStructFormApp(QMainWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
         )
         self.datasheet.verticalHeader().setDefaultSectionSize(26)
+        # setSortIndicator() alone does not paint the arrow; the header
+        # must be told to show it (section -1 = none when unsorted).
+        self.datasheet.horizontalHeader().setSortIndicatorShown(True)
         self.datasheet.horizontalHeader().setSectionsClickable(True)
         self.datasheet.horizontalHeader().sectionClicked.connect(
             self._on_datasheet_header_clicked

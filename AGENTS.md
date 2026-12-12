@@ -10,7 +10,12 @@ commit history. For how to use/build the app, see `README.md`.
   the struct to drift out of sync. The loop back into Ghidra is
   `cheader_export.py` (File → Export C Header, Ghidra vocab +
   explicit `undefined pad_0x…` gaps) → Ghidra File → Parse C Source.
-  Ghidra's parser must use a 4-byte pointer config for this target. `project.json` holds only groups,
+  Ghidra's parser must use a 4-byte pointer config for this target.
+  Note Ghidra categorises parsed types by source filename, so plain
+  Parse to Program duplicates `Player` under `<file>.h/`; the shipped
+  `ghidra_scripts/ImportCHeaderReplace.java` parses into the program
+  and resolve(REPLACE_EXISTING)s each type at root/category instead —
+  that's the supported round-trip, not manual DTM merging. `project.json` holds only groups,
   `mem_base`/`dump_path`, and per-field display overrides that can't be
   derived from the header/types.
 - **Defaults are externalised, not generated in code.** Anything that

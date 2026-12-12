@@ -1533,8 +1533,12 @@ class MemStructFormApp(QMainWindow):
             stride=stride,
             header_path=self._header_path,
         )
-        dialog.add_field("", start, "u8")
-        dialog.table.setCurrentCell(dialog.table.rowCount() - 1, 1)
+        new_row = dialog.add_field("", start, "u8")
+        dialog.table.setCurrentCell(new_row, 1)
+        dialog.table.scrollToItem(
+            dialog.table.item(new_row, 1),
+            dialog.table.ScrollHint.EnsureVisible,
+        )
         self._saving_struct_header = True
         try:
             accepted = dialog.exec() == dialog.DialogCode.Accepted

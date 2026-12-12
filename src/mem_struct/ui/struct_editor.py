@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -126,8 +127,20 @@ class StructEditorDialog(QDialog):
         layout.addWidget(buttons)
 
     # -- table helpers -----------------------------------------------------
+    def _row_for_offset(self, offset: int) -> int:
+        """Row index where a field at ``offset`` belongs (offset order)."""
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            try:
+                existing = int(item.text(), 0) if item else 0
+            except ValueError:
+                existing = 0
+            if existing > offset:
+                return row
+        return self.table.rowCount()
+
     def _append_row(self, f: Dict[str, Any]) -> int:
-        row = self.table.rowCount()
+        row = self._row_for_offset(int(f.get("offset", 0)))
         self.table.insertRow(row)
         off_item = QTableWidgetItem(f"0x{int(f.get('offset', 0)):x}")
         self.table.setItem(row, 0, off_item)
@@ -142,13 +155,24 @@ class StructEditorDialog(QDialog):
         size_item = QTableWidgetItem(str(size))
         size_item.setFlags(size_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.table.setItem(row, 3, size_item)
-        combo.currentTextChanged.connect(lambda t, r=row: self._refresh_size(r, t))
+        combo.currentTextChanged.connect(
+            lambda t, c=combo: self._refresh_size_for_combo(c, t)
+        )
         return row
 
-    def _refresh_size(self, row: int, ftype: str) -> None:
+    def _refresh_size_for_combo(self, combo: QComboBox, ftype: str) -> None:
+        row = self._row_of_combo(combo)
+        if row < 0:
+            return
         item = self.table.item(row, 3)
         if item is not None:
             item.setText(str(BE_TYPES.get(ftype, (1, ""))[0]))
+
+    def _row_of_combo(self, combo: QComboBox) -> int:
+        for row in range(self.table.rowCount()):
+            if self.table.cellWidget(row, 2) is combo:
+                return row
+        return -1
 
     def select_field(self, name: str) -> None:
         for row in range(self.table.rowCount()):
@@ -166,6 +190,13 @@ class StructEditorDialog(QDialog):
         row = self._append_row({"name": name, "offset": offset, "type": ftype})
         self.table.selectRow(row)
         self.table.setCurrentCell(row, 1)
+        # Show in place: the row was inserted at its offset among its
+        # neighbours, so scroll it into view rather than leaving the
+        # view parked at the bottom where appended rows used to land.
+        self.table.scrollToItem(
+            self.table.item(row, 1), QAbstractItemView.ScrollHint.EnsureVisible
+        )
+        self.table.setFocus()
         self.table.editItem(self.table.item(row, 1))
         return row
 

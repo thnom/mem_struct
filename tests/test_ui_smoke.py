@@ -466,3 +466,45 @@ def test_struct_editor_defines_field_in_gap(app: QApplication, tmp_path: Path) -
     assert (tmp_path / "Player.h.bak").exists()
     assert {f["name"] for f in fields_before} <= names
     window.close()
+
+
+def test_add_field_inserts_in_place_and_scrolls(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """A field added in a mid-struct gap lands between its neighbours."""
+    import mem_struct.ui.main_window as mw
+    from mem_struct.ui.struct_editor import StructEditorDialog
+
+    header = tmp_path / "Player.h"
+    header.write_text("struct Player {\n    pointer college;\n    byte weight;\n};\n")
+    dialog = StructEditorDialog(
+        None,
+        {
+            "Player": {
+                "name": "Player",
+                "size": 0x54,
+                "fields": [
+                    {"name": "college", "offset": 0, "type": "ptr"},
+                    {"name": "weight", "offset": 0x26, "type": "u8"},
+                ],
+            }
+        },
+        "Player",
+        stride=0x54,
+        header_path=header,
+    )
+    gap_row = dialog.add_field("mystery", 0x10, "u16")
+    app.processEvents()
+    # Inserted at its offset (between college and weight), not appended.
+    assert gap_row == 1
+    names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
+    assert names == ["college", "mystery", "weight"]
+    # collect_fields stays offset-sorted regardless of insertion order.
+    fields = dialog.collect_fields()
+    assert [f["name"] for f in fields] == ["college", "mystery", "weight"]
+    # Type change on the inserted row updates its Bytes cell in place.
+    combo = dialog.table.cellWidget(gap_row, 2)
+    combo.setCurrentText("u32")
+    app.processEvents()
+    assert dialog.table.item(gap_row, 3).text() == "4"
+    dialog.close()

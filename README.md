@@ -170,13 +170,28 @@ Everything else is in the native menu bar at the top of the screen
 - **File** — Open/New Project JSON (opens `data/project.json` in your
   editor; boilerplate is created if missing), Load Structs JSON…,
   Load C Header…, Export C Header (for Ghidra)…, Load Project JSON…,
-  Reload Defaults, Load RAM Dump….
+  Reload Defaults, Load RAM Dump…, Edit Struct Definition….
 - **View** — Raw Gaps (show/hide `[RAW]` rows; also the “Raw gaps” checkbox in the record header), Hex View (raw field
   bytes instead of pretty values), pane/datasheet toggles, and the
   inspector byte order: Big-/Little-Endian.
 - **Memory** — Set Mem Base….
 
 The status strip at the bottom is text-only (loaded dump and size).
+
+### Defining fields (editing the struct)
+
+When you figure out what an unknown `[RAW]` gap means, define it
+right there: right-click the gap → **Define field in gap…**, or use
+**Edit Struct** in the record header / **File → Edit Struct
+Definition…**. The dialog lists the struct's fields (offset, name,
+type); rename, retype, move or delete rows, or Add Field (the
+gap button starts one in the first free range). Save validates
+identifiers, overlaps and the record stride, then writes the C
+header back (`data/Player.h`, previous version kept as `.bak`) —
+the app re-renders with the new labelled field, and the same header
+is what you Parse C Source into Ghidra. The dump itself is never
+modified. Display rules (labels, `base_value`, deref strings) stay
+in `project.json` formats.
 
 ### Byte inspector
 
@@ -219,6 +234,7 @@ src/mem_struct/
   app.py            entry point
   cheader.py        Ghidra C header parser
   dump.py           dump image, pointer dereferencing, record TSV
+  structedit.py     struct definition validation + header write-back
   formatting.py     field formatting rules (fmt/ref/deref/base_value/also)
   labels.py         label humanising, pointer-name detection
   project.py        project.json loading
@@ -227,6 +243,7 @@ src/mem_struct/
   ui/
     theme.py        shared colours (selection yellow #ccc295)
     inspector_pane.py  byte inspector pane
+    struct_editor.py   struct definition editor dialog
     main_window.py  main window (menus, panes, form, datasheet)
 tests/              pytest suite (UI tests run headless/offscreen)
 data/               Player.h, project.example.json, demo.raw

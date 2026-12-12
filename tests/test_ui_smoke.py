@@ -423,3 +423,46 @@ def test_raw_gaps_toggle_visible_and_synced(app: QApplication, tmp_path: Path) -
     assert window.show_raw_chk.isChecked()
     assert raw_count() > 0
     window.close()
+
+
+def test_struct_editor_defines_field_in_gap(app: QApplication, tmp_path: Path) -> None:
+    """Opened on a [RAW] gap, the editor saves a new field to the header."""
+    import mem_struct.ui.main_window as mw
+    from mem_struct.cheader import parse_c_header
+    from mem_struct.ui.struct_editor import StructEditorDialog
+
+    seed_project(tmp_path)
+    header = tmp_path / "Player.h"
+    header.write_text(
+        "struct Player {\n    pointer college;\n    undefined pad_0x4;\n"
+        "    undefined pad_0x5;\n    byte weight;\n};\n"
+    )
+    # point the loader at our header by monkeypatching the constant the
+    # dialog/window use via _load_defaults path
+    original_const = mw.DEFAULT_STRUCT_HEADER
+    mw.DEFAULT_STRUCT_HEADER = header
+    original_proj = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_STRUCT_HEADER = original_const
+        mw.DEFAULT_PROJECT = original_proj
+    # _load_defaults used the patched constants during construction
+    assert window._header_path == header
+    fields_before = list(window.project.structs_map["Player"]["fields"])
+    raw = next(p for k, p in window._form_entries if k == "raw")
+    dialog = StructEditorDialog(
+        window, window.project.structs_map, "Player", stride=0x54, header_path=header
+    )
+    dialog.add_field("mystery_u16", raw[0], "u16")
+    app.processEvents()
+    dialog.save_and_accept()
+    app.processEvents()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    parsed = parse_c_header(header.read_text())
+    names = {f["name"] for f in parsed[0]["fields"]}
+    assert "mystery_u16" in names
+    assert (tmp_path / "Player.h.bak").exists()
+    assert {f["name"] for f in fields_before} <= names
+    window.close()

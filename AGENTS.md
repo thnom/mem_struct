@@ -63,6 +63,10 @@ commit history. For how to use/build the app, see `README.md`.
   zero-based (C-style); there is no `#` column.
 - **Hot reload**: `project.json`, `Player.h` and the dump are watched
   (250 ms debounce); selection is preserved across reloads.
+- **Struct editing**: defining fields happens in the Struct Editor dialog
+  (`ui/struct_editor.py` + `structedit.py` validation); Save re-exports the
+  whole structs map over `Player.h` atomically with a `.bak` (the same
+  lossless export as the Ghidra round-trip). The dump is never written.
 
 ## Conventions
 

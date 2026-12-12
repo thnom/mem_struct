@@ -54,6 +54,7 @@ from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
 from mem_struct.ui.inspector_pane import InspectorPane
+from mem_struct.ui.struct_editor import StructEditorDialog
 from mem_struct.ui.theme import (  # noqa: F401  (re-exported for tests/callers)
     SELECT_BG,
     SELECT_BG_QCOLOR,
@@ -133,6 +134,7 @@ class MemStructFormApp(QMainWindow):
         self._form_rows: List[Tuple[str, Any, QPushButton]] = []
         self._grid_rows: List[Tuple[str, Any, Any]] = []  # (kind, payload, value item)
         self._connected_buttons: set = set()
+        self._header_path: Path = DEFAULT_STRUCT_HEADER
 
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
@@ -150,6 +152,7 @@ class MemStructFormApp(QMainWindow):
 
     def _load_defaults(self) -> None:
         """(Re)load project.json + its dump + Player.h (see project.py)."""
+        self._header_path = DEFAULT_STRUCT_HEADER
         self.project = load_project(
             DEFAULT_PROJECT, DEFAULT_STRUCT_HEADER, DEFAULT_DUMP
         )
@@ -180,11 +183,15 @@ class MemStructFormApp(QMainWindow):
             self._watcher.addPath(p)
 
     def _schedule_reload(self) -> None:
+        if self._saving_header():
+            return
         # Editors often save non-atomically / emit several events; debounce.
         self._reload_timer.start()
 
     def _hot_reload(self) -> None:
         """Reload defaults from disk, preserving the current selection if possible."""
+        if self._saving_header():
+            return
         prev_group, prev_record = self.active_group_idx, self.record_idx
         prev_title = None
         if self.project.groups and 0 <= prev_group < len(self.project.groups):
@@ -275,6 +282,7 @@ class MemStructFormApp(QMainWindow):
         file_menu.addSeparator()
         act(file_menu, "Load Structs JSON\u2026", self.load_structs_json)
         act(file_menu, "Load C Header\u2026", self.load_c_header)
+        act(file_menu, "Edit Struct Definition\u2026", self.edit_struct_definition)
         act(file_menu, "Export C Header (for Ghidra)\u2026", self.export_c_header)
         act(file_menu, "Load Project JSON\u2026", self.load_project_json)
         act(
@@ -669,6 +677,12 @@ class MemStructFormApp(QMainWindow):
         self.btn_copy_record = QPushButton("Copy Record (TSV)")
         self.btn_copy_record.clicked.connect(self._copy_record_tsv)
         header_bar.addWidget(self.btn_copy_record)
+        self.btn_edit_struct = QPushButton("Edit Struct")
+        self.btn_edit_struct.setToolTip(
+            "Define/rename/retype this struct's fields (writes the C header)"
+        )
+        self.btn_edit_struct.clicked.connect(self.edit_struct_definition)
+        header_bar.addWidget(self.btn_edit_struct)
         header_layout.addLayout(header_bar)
 
         self.record_raw_lbl = QLabel("Record Bytes: ")
@@ -1460,6 +1474,79 @@ class MemStructFormApp(QMainWindow):
             return None
         return (f"{payload['name']} target", target, data)
 
+    # -- struct definition editing -------------------------------------
+    # The C header (Player.h) is the layout source of truth, so every
+    # edit here ends by re-exporting the structs map over that header
+    # (with a .bak) -- mem_struct hot-reloads it, and the same file is
+    # what Ghidra parses. The dump itself is never written.
+
+    def _current_struct_name(self) -> Optional[str]:
+        if not self.project.groups:
+            return None
+        return self.project.groups[self.active_group_idx]["struct"]
+
+    def _saving_header(self) -> bool:
+        return getattr(self, "_saving_struct_header", False)
+
+    def edit_struct_definition(self, field_name: Optional[str] = None) -> None:
+        st_name = self._current_struct_name()
+        if not st_name or st_name not in self.project.structs_map:
+            QMessageBox.information(
+                self, "No struct", "No struct is loaded for the current group."
+            )
+            return
+        grp = self.project.groups[self.active_group_idx]
+        stride = parse_int(grp["stride"]) if grp.get("stride") else None
+        dialog = StructEditorDialog(
+            self,
+            self.project.structs_map,
+            st_name,
+            stride=stride,
+            header_path=self._header_path,
+        )
+        if field_name:
+            dialog.select_field(field_name)
+        self._saving_struct_header = True  # dialog.save writes the header itself
+        try:
+            accepted = dialog.exec() == dialog.DialogCode.Accepted
+        finally:
+            self._saving_struct_header = False
+        if not accepted or dialog.accepted_structs is None:
+            return
+        self.project.structs_map = dialog.accepted_structs
+        self._form_signature = None
+        self._render_all(rebuild_table=True)
+        self.status_label.setText(
+            f"Saved struct {st_name} to {Path(self._header_path).name} (.bak kept)"
+        )
+
+    def _define_field_in_gap(self, start: int, end: int) -> None:
+        st_name = self._current_struct_name()
+        if not st_name:
+            return
+        grp = self.project.groups[self.active_group_idx]
+        stride = parse_int(grp["stride"])
+        dialog = StructEditorDialog(
+            self,
+            self.project.structs_map,
+            st_name,
+            stride=stride,
+            header_path=self._header_path,
+        )
+        dialog.add_field("", start, "u8")
+        dialog.table.setCurrentCell(dialog.table.rowCount() - 1, 1)
+        self._saving_struct_header = True
+        try:
+            accepted = dialog.exec() == dialog.DialogCode.Accepted
+        finally:
+            self._saving_struct_header = False
+        if not accepted or dialog.accepted_structs is None:
+            return
+        self.project.structs_map = dialog.accepted_structs
+        self._form_signature = None
+        self._render_all(rebuild_table=True)
+        self.status_label.setText(f"Defined field in gap +0x{start:x}..+0x{end:x}")
+
     def _field_context_menu(self, kind: str, payload: Any, pos) -> None:
         """Right-click menu on a form row: inspect + copy helpers."""
         title, addr, raw = self._selected_bytes_for(kind, payload)
@@ -1472,6 +1559,15 @@ class MemStructFormApp(QMainWindow):
             act_target = menu.addAction(f"Inspect target… (0x{t_addr:08x})")
             act_target.triggered.connect(
                 lambda: self._show_inspector(t_title, t_addr, t_data)
+            )
+        if kind == "raw":
+            _s, _e, _lbl = payload
+            act_def = menu.addAction(f"Define field in gap (+0x{_s:x})\u2026")
+            act_def.triggered.connect(lambda: self._define_field_in_gap(_s, _e))
+        else:
+            act_editf = menu.addAction("Edit field definition\u2026")
+            act_editf.triggered.connect(
+                lambda: self.edit_struct_definition(payload["name"])
             )
         act_copy_val = menu.addAction("Copy pretty value")
 
@@ -1701,6 +1797,7 @@ class MemStructFormApp(QMainWindow):
         if not parsed:
             self.status_label.setText(f"No structs found in {Path(path_str).name}")
             return
+        self._header_path = Path(path_str)
         self.project.structs_map = {
             item["name"]: item for item in parsed if "name" in item
         }

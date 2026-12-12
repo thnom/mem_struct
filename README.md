@@ -130,7 +130,17 @@ Ghidra's built-in `byte`/`pointer`/`undefined` types):
 
 After parsing, check `Player` in the Data Type Manager reports size
 `0x54` with `first_name` at offset `0x10` before applying it
-anywhere. Field types map to big-endian interpretations:
+anywhere.
+
+Parsing only affects types *named in the file*: if it contains just
+`Player`, only a `Player`/`PPlayer` at the same Data Type Manager
+path can conflict — nothing else you defined is touched. When a
+conflict exists Ghidra asks what to do (replace the existing type
+with the parsed one, or keep the existing and skip the new one);
+pick *keep existing* unless you deliberately want the parsed layout
+to win. Fat-fingering *replace* swaps the definition and anything
+already applied updates to the new layout (typically what you want
+mid-edit), so double-check the size in the previous paragraph first. Field types map to big-endian interpretations:
 `byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
 `double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
 

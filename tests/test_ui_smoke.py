@@ -193,6 +193,36 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert not window._inspector.isVisible()
     assert not window.btn_inspector_toggle.isChecked()
+    # Datasheet collapsible via the View menu (the macOS menu bar):
+    # hiding it gives the form the full column height, and the menu
+    # check-state tracks it; bringing it back restores the split.
+    assert window.act_datasheet.isCheckable()
+    assert window.act_datasheet.text() == "Datasheet"
+    assert window.act_datasheet.isChecked()
+    assert window._datasheet_box.isVisible()
+    assert window._v_split.sizes()[1] > 0
+    total_h = sum(window._v_split.sizes())
+    window.act_datasheet.trigger()  # uncheck -> hide
+    app.processEvents()
+    assert not window.act_datasheet.isChecked()
+    assert not window._datasheet_box.isVisible()
+    assert window._v_split.sizes()[1] == 0
+    # Form took the height (total may differ by the splitter handle width).
+    assert window._v_split.sizes()[0] >= total_h - window._v_split.handleWidth() - 8
+    window.act_datasheet.trigger()  # check -> show again
+    app.processEvents()
+    assert window.act_datasheet.isChecked()
+    assert window._datasheet_box.isVisible()
+    assert window._v_split.sizes()[1] > 0
+    # Programmatic toggle stays in sync too (idempotent menu sync).
+    window._toggle_datasheet(False)
+    app.processEvents()
+    assert not window._datasheet_box.isVisible()
+    assert not window.act_datasheet.isChecked()
+    window._toggle_datasheet(True)
+    app.processEvents()
+    assert window._datasheet_box.isVisible()
+    assert window.act_datasheet.isChecked()
     # Navigation re-renders without the PySide6 disconnect warning.
     window._go_to_record(1)
     app.processEvents()

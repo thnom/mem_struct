@@ -118,6 +118,7 @@ class MemStructFormApp(QMainWindow):
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
         self._left_collapsed: bool = False
+        self._datasheet_collapsed: bool = False
         self._load_defaults()
 
         self._build_ui()
@@ -300,6 +301,14 @@ class MemStructFormApp(QMainWindow):
             checkable=True,
             checked=False,
         )
+        self.act_datasheet = act(
+            view_menu,
+            "Datasheet",
+            self._toggle_datasheet,
+            checkable=True,
+            checked=True,
+        )
+        self.act_datasheet.setToolTip("Show/Hide the datasheet table below the form")
 
         mem_menu = bar.addMenu("Memory")
         self.act_mem_base = act(mem_menu, "Set Mem Base\u2026", self.apply_mem_base)
@@ -406,8 +415,11 @@ class MemStructFormApp(QMainWindow):
         h_split.addWidget(left)
 
         v_split = QSplitter(Qt.Orientation.Vertical)
+        self._v_split = v_split
         v_split.setObjectName("vSplitter")
-        v_split.setChildrenCollapsible(False)
+        # Collapsible so the datasheet (bottom section) can shrink to 0;
+        # View -> Datasheet in the menu bar is the way back.
+        v_split.setChildrenCollapsible(True)
         v_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         h_split.addWidget(v_split)
         h_split.setSizes([340, 1040])
@@ -459,6 +471,45 @@ class MemStructFormApp(QMainWindow):
         if hasattr(self, "act_inspector"):
             self._sync_menu_check(self.act_inspector, False)
         self._apply_left_split_sizes()
+
+    def _toggle_datasheet(self, checked: bool = True) -> None:
+        """Show/hide the datasheet (bottom section of the form column).
+
+        Collapsing gives the whole column height to the form/grid;
+        the View menu's Datasheet action (or the splitter handle)
+        brings it back. Dragging the splitter to 0 also syncs.
+        """
+        if checked:
+            self._datasheet_box.show()
+            height = getattr(self, "_datasheet_height", 310)
+            total = sum(self._v_split.sizes()) or height
+            self._v_split.setSizes([max(0, total - height), height])
+        else:
+            sizes = self._v_split.sizes()
+            if len(sizes) >= 2 and sizes[1] > 0:
+                self._datasheet_height = sizes[1]
+            self._datasheet_box.hide()
+        self._datasheet_collapsed = not checked
+        if hasattr(self, "act_datasheet"):
+            self._sync_menu_check(self.act_datasheet, checked)
+
+    def _on_vsplit_moved(self, _pos: int, _index: int) -> None:
+        """Splitter drags that collapse/expand the datasheet sync the menu."""
+        if not hasattr(self, "_datasheet_box"):
+            return
+        sizes = self._v_split.sizes()
+        if len(sizes) < 2:
+            return
+        collapsed_now = sizes[1] <= 0
+        if collapsed_now and not self._datasheet_collapsed:
+            self._datasheet_height = getattr(self, "_datasheet_height", 310)
+            self._datasheet_collapsed = True
+            if hasattr(self, "act_datasheet"):
+                self._sync_menu_check(self.act_datasheet, False)
+        elif not collapsed_now and self._datasheet_collapsed:
+            self._datasheet_collapsed = False
+            if hasattr(self, "act_datasheet"):
+                self._sync_menu_check(self.act_datasheet, True)
 
     def _build_form_header(self) -> QWidget:
         """Collapsible record header: one dense row + hidden detail rows."""
@@ -602,6 +653,7 @@ class MemStructFormApp(QMainWindow):
     def _build_datasheet_panel(self, v_split: QSplitter) -> None:
         # --- Synchronized Datasheet / Table Panel ---
         table_box = QGroupBox("Datasheet View (Synced)")
+        self._datasheet_box = table_box
         table_layout = QVBoxLayout(table_box)
         self.datasheet = QTableWidget()
         self.datasheet.setSizePolicy(
@@ -624,6 +676,7 @@ class MemStructFormApp(QMainWindow):
         v_split.addWidget(table_box)
 
         v_split.setSizes([430, 310])
+        v_split.splitterMoved.connect(self._on_vsplit_moved)
 
     def _populate_sidebar(self) -> None:
         self.sidebar_tree.clear()

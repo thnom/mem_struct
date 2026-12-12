@@ -33,7 +33,9 @@ Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 
 There is no top toolbar either: the Load actions (Structs JSON, C
 Header, Project JSON, Reload Defaults, RAM Dump under **File**),
-Raw Gaps / Hex View and pane toggles (under **View**), and
+Raw Gaps / Hex View, pane toggles and the collapsible
+**Datasheet** (under **View** — hiding it gives the form the full
+column height), and
 Set Mem Base (under **Memory**, prompts for the address) live in
 the **native macOS menu bar at the top of the screen** — outside
 the window, so they cost no window height at all. The bottom strip

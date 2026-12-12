@@ -162,6 +162,9 @@ The window has three areas:
   number. Fields the struct doesn't cover appear as `[RAW]` gaps.
 - **Datasheet** (bottom, collapsible via **View → Datasheet**) — all
   records in the group as a table; select a row to load that record.
+  Click a column header to sort (again for descending, again to
+  restore array order) — the row numbers always show the true
+  array index, wherever a record sorts.
   Zero-based, C-style indexing.
 
 Everything else is in the native menu bar at the top of the screen
@@ -237,6 +240,7 @@ src/mem_struct/
   structedit.py     struct definition validation + header write-back
   formatting.py     field formatting rules (fmt/ref/deref/base_value/also)
   labels.py         label humanising, pointer-name detection
+  datasheet_sort.py datasheet column sort keys (numeric/address/text)
   project.py        project.json loading
   types.py          struct types, address parsing
   inspector.py      byte conversions (pure logic)

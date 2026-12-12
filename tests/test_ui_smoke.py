@@ -597,3 +597,81 @@ def test_grid_cells_selectable_like_inspector(
     app.processEvents()
     assert window._selected_key == f"field:{pay['name']}"
     window.close()
+
+
+def test_datasheet_sort_keeps_array_index(app: QApplication, tmp_path: Path) -> None:
+    """Sorting permutes rows; vertical header + selection keep true index."""
+    # 3 records with distinct weights (stored byte + base 150 via fmt).
+    import json as _json
+    import struct as _struct
+
+    import mem_struct.ui.main_window as mw
+
+    dump = tmp_path / "dump.raw"
+    data = bytearray(0x2000)
+    for i, stored in enumerate((180, 20, 90)):
+        _struct.pack_into(">B", data, 0x26 + i * 0x54, stored)
+    dump.write_bytes(bytes(data))
+    cfg = {
+        "mem_base": "0x80000000",
+        "dump_path": str(dump),
+        "groups": [
+            {
+                "category": "T",
+                "title": "A<Player>[3]",
+                "struct": "Player",
+                "base_addr": "0x80000000",
+                "count": 3,
+                "stride": "0x54",
+            }
+        ],
+        "formats": {"Player": {"weight_above_150_lbs": {"base_value": 150}}},
+    }
+    (tmp_path / "project.json").write_text(_json.dumps(cfg))
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    window.show()
+    app.processEvents()
+
+    def col_text(col_name):
+        cols = [
+            window.datasheet.horizontalHeaderItem(c).text()
+            for c in range(window.datasheet.columnCount())
+        ]
+        c = cols.index(col_name)
+        return [window.datasheet.item(r, c).text() for r in range(3)]
+
+    def vheader():
+        return [window.datasheet.verticalHeaderItem(r).text() for r in range(3)]
+
+    assert vheader() == ["0", "1", "2"]
+    weight_col = next(
+        c
+        for c in range(window.datasheet.columnCount())
+        if window.datasheet.horizontalHeaderItem(c).text() == "Weight above 150 lbs"
+    )
+    # Ascending by displayed weight (170, 240, 330): records 1, 2, 0.
+    window._on_datasheet_header_clicked(weight_col)
+    app.processEvents()
+    assert window._datasheet_order == [1, 2, 0]
+    assert vheader() == ["1", "2", "0"]
+    assert col_text("Weight above 150 lbs") == ["170", "240", "330"]
+    # Current record (0) still selected, now at visual row 2.
+    assert window.record_idx == 0
+    assert window.datasheet.selectionModel().selectedRows()[0].row() == 2
+    # Clicking visual row 0 loads record 1 (its header number), not row 0.
+    window.datasheet.selectRow(0)
+    app.processEvents()
+    assert window.record_idx == 1
+    # Descending, then unsort back to array order.
+    window._on_datasheet_header_clicked(weight_col)
+    app.processEvents()
+    assert window._datasheet_order == [0, 2, 1]
+    window._on_datasheet_header_clicked(weight_col)
+    app.processEvents()
+    assert window._datasheet_order == [0, 1, 2] and vheader() == ["0", "1", "2"]
+    window.close()

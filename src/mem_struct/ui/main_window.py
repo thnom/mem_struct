@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 
 from mem_struct.cheader import parse_c_header
 from mem_struct.cheader_export import structs_map_to_c_header
+from mem_struct.datasheet_sort import sort_key_for, sort_rows
 from mem_struct.dump import build_entries, record_tsv_lines
 from mem_struct.formatting import DEREF_FORMATS, field_label, field_rule
 from mem_struct.inspector import inspect_bytes
@@ -129,6 +130,11 @@ class MemStructFormApp(QMainWindow):
         self._selected_key: Optional[str] = None
         self._endian: str = ">"  # inspector conversions: ">" BE / "<" LE
         self._syncing_selection: bool = False
+        # Datasheet sort: (column, descending) or None = array order.
+        # _datasheet_order maps visual row -> record (array) index, so
+        # the vertical header always shows the true array index.
+        self._datasheet_sort: Optional[Tuple[int, bool]] = None
+        self._datasheet_order: List[int] = []
         self._view_mode: str = "grid"  # "list" or "grid" (grid is the default)
         self._header_expanded: bool = False  # record-details header starts collapsed
         self._form_signature: Optional[Tuple[Any, ...]] = None
@@ -802,6 +808,10 @@ class MemStructFormApp(QMainWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
         )
         self.datasheet.verticalHeader().setDefaultSectionSize(26)
+        self.datasheet.horizontalHeader().setSectionsClickable(True)
+        self.datasheet.horizontalHeader().sectionClicked.connect(
+            self._on_datasheet_header_clicked
+        )
         self.datasheet.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.datasheet.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.datasheet.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -892,9 +902,10 @@ class MemStructFormApp(QMainWindow):
         selected_rows = self.datasheet.selectionModel().selectedRows()
         if not selected_rows:
             return
-        row_idx = selected_rows[0].row()
-        if row_idx != self.record_idx:
-            self.record_idx = row_idx
+        visual = selected_rows[0].row()
+        record_idx = self._record_at_visual_row(visual)
+        if record_idx != self.record_idx:
+            self.record_idx = record_idx
             self._render_form_only()
             self._update_nav_controls()
 
@@ -1648,9 +1659,8 @@ class MemStructFormApp(QMainWindow):
         return "\n".join(lines)
 
     def _copy_datasheet_row(self) -> None:
-        rows = [idx.row() for idx in self.datasheet.selectionModel().selectedRows()]
-        if not rows:
-            rows = [self.record_idx]
+        visual = [idx.row() for idx in self.datasheet.selectionModel().selectedRows()]
+        rows = [self._record_at_visual_row(v) for v in visual] or [self.record_idx]
         self._copy_to_clipboard(self._datasheet_tsv(rows), "Copied datasheet row (TSV)")
 
     def _copy_datasheet_all(self) -> None:
@@ -1681,6 +1691,95 @@ class MemStructFormApp(QMainWindow):
         )
         menu.exec(self.datasheet.viewport().mapToGlobal(pos))
 
+    # -- datasheet ------------------------------------------------------
+    # Rows are built once per rebuild in array order, each cell carrying
+    # its record index (UserRole on col 0) and a hidden sort key. A sort
+    # permutes visual rows only: _datasheet_order[visual] is the record
+    # index, the vertical header shows that index, and selection/copy
+    # map through it -- so a record keeps its number wherever it sorts.
+
+    def _record_at_visual_row(self, visual: int) -> int:
+        if 0 <= visual < len(self._datasheet_order):
+            return self._datasheet_order[visual]
+        return visual
+
+    def _visual_row_for_record(self, record_idx: int) -> int:
+        try:
+            return self._datasheet_order.index(record_idx)
+        except ValueError:
+            return record_idx
+
+    def _on_datasheet_header_clicked(self, column: int) -> None:
+        """Header click cycles: asc -> desc -> array order (unsorted)."""
+        cur = self._datasheet_sort
+        if cur is None or cur[0] != column:
+            self._datasheet_sort = (column, False)
+        elif not cur[1]:
+            self._datasheet_sort = (column, True)
+        else:
+            self._datasheet_sort = None
+        self._apply_datasheet_sort()
+        self._sync_datasheet_sort_indicator()
+
+    def _sync_datasheet_sort_indicator(self) -> None:
+        header = self.datasheet.horizontalHeader()
+        if self._datasheet_sort is None:
+            header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        else:
+            column, descending = self._datasheet_sort
+            header.setSortIndicator(
+                column,
+                Qt.SortOrder.DescendingOrder
+                if descending
+                else Qt.SortOrder.AscendingOrder,
+            )
+
+    def _apply_datasheet_sort(self) -> None:
+        """Permute visual rows per _datasheet_sort, keeping indices true."""
+        if not self.project.groups:
+            return
+        count = self.datasheet.rowCount()
+        if count == 0:
+            return
+        # Snapshot rows in array order with their sort keys.
+        by_record: Dict[int, List[Tuple[str, Any]]] = {}
+        for visual in range(count):
+            rec = self._record_at_visual_row(visual)
+            cells = []
+            for c in range(self.datasheet.columnCount()):
+                item = self.datasheet.item(visual, c)
+                text = item.text() if item else ""
+                key = item.data(Qt.ItemDataRole.UserRole + 1) if item else None
+                if key is None:
+                    key = sort_key_for(text, None)
+                cells.append((text, key))
+            by_record[rec] = cells
+        order = list(range(count))
+        if self._datasheet_sort is not None:
+            column, descending = self._datasheet_sort
+            rows = [by_record[i] for i in order]
+            sorted_rows = sort_rows(rows, column, descending)
+            pos = {id(r): i for i, r in enumerate(rows)}
+            order = [pos[id(r)] for r in sorted_rows]
+        self._syncing_selection = True
+        try:
+            self._datasheet_order = order
+            self.datasheet.setVerticalHeaderLabels([str(i) for i in order])
+            for visual, rec in enumerate(order):
+                for c, (text, key) in enumerate(by_record[rec]):
+                    item = self.datasheet.item(visual, c)
+                    if item is None:
+                        item = QTableWidgetItem(text)
+                        self.datasheet.setItem(visual, c, item)
+                    else:
+                        item.setText(text)
+                    if c == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, rec)
+                    item.setData(Qt.ItemDataRole.UserRole + 1, key)
+            self.datasheet.selectRow(self._visual_row_for_record(self.record_idx))
+        finally:
+            self._syncing_selection = False
+
     def _render_datasheet(self, force_rebuild: bool = True) -> None:
         if not self.project.groups:
             return
@@ -1691,6 +1790,8 @@ class MemStructFormApp(QMainWindow):
         self._syncing_selection = True
         try:
             if force_rebuild:
+                self._datasheet_sort = None
+                self._sync_datasheet_sort_indicator()
                 st_name = grp["struct"]
                 st_def = self.project.structs_map.get(
                     st_name,
@@ -1710,20 +1811,24 @@ class MemStructFormApp(QMainWindow):
                 self.datasheet.setColumnCount(len(headers))
                 self.datasheet.setRowCount(count)
                 self.datasheet.setHorizontalHeaderLabels(headers)
+                self._datasheet_order = list(range(count))
                 # Vertical header is the (zero-based) array index — C-style.
-                self.datasheet.setVerticalHeaderLabels([str(i) for i in range(count)])
 
                 for r_idx in range(count):
                     elem_addr, chunk = self.project.image.get_record_bytes(grp, r_idx)
-                    row_vals = [f"0x{elem_addr:08x}"]
+                    row_vals: List[str] = [f"0x{elem_addr:08x}"]
+                    raw_keys: List[Any] = [elem_addr]
 
                     if chunk is None:
                         row_vals.extend(["<oob>"] * len(entries))
+                        raw_keys.extend([None] * len(entries))
                     else:
                         for kind, payload in entries:
                             if kind == "raw":
                                 s_o, e_o, _ = payload
-                                row_vals.append(chunk[s_o:e_o].hex(" "))
+                                blob = bytes(chunk[s_o:e_o])
+                                row_vals.append(blob.hex(" "))
+                                raw_keys.append(blob)
                             else:
                                 f_off = int(payload["offset"])
                                 f_type = payload["type"]
@@ -1731,6 +1836,7 @@ class MemStructFormApp(QMainWindow):
                                 fsize, code = BE_TYPES[f_type]
                                 if f_off + fsize > len(chunk):
                                     row_vals.append("<oob>")
+                                    raw_keys.append(None)
                                 else:
                                     raw_val = struct.unpack_from(
                                         f">{code}", chunk, f_off
@@ -1741,14 +1847,27 @@ class MemStructFormApp(QMainWindow):
                                             raw_val, f_type, rule, f_name
                                         )
                                     )
+                                    raw_keys.append(
+                                        raw_val
+                                        if f_type not in ("ptr", "ptr64")
+                                        else int(raw_val)
+                                    )
 
                     for c_idx, text in enumerate(row_vals):
                         item = QTableWidgetItem(text)
                         if entries and c_idx >= 1 and entries[c_idx - 1][0] == "raw":
                             item.setForeground(Qt.GlobalColor.gray)
+                        if c_idx == 0:
+                            item.setData(Qt.ItemDataRole.UserRole, r_idx)
+                        item.setData(
+                            Qt.ItemDataRole.UserRole + 1,
+                            sort_key_for(text, raw_keys[c_idx]),
+                        )
                         self.datasheet.setItem(r_idx, c_idx, item)
 
-            self.datasheet.selectRow(self.record_idx)
+                self._apply_datasheet_sort()
+
+            self.datasheet.selectRow(self._visual_row_for_record(self.record_idx))
         finally:
             self._syncing_selection = False
 

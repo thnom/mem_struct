@@ -106,17 +106,21 @@ Ghidra's built-in `byte`/`pointer`/`undefined` types):
 
 - **Source files to parse:** add `data/Player.h` (or your exported
   defaults file). Nothing else — no include directories needed.
-- **Parse Configuration:** pick one for a 32-bit target if offered
-  (e.g. a GameCube/PowerPC or generic 32-bit config). The critical
-  setting is **pointer size = 4 bytes**: with the default 64-bit
-  config, `pointer college` becomes 8 bytes and every following
-  field shifts (struct comes out `0x58+` instead of `0x54`, and
-  Ghidra inserts padding for `short` alignment). If you see that,
-  open the configuration's *Configure…/Edit* (pencil) view and set
-  its data-type sizes: `pointer` 4, `int` 4, `long` 4 — `byte` 1 and
-  `short` 2 are already right. Your program is loaded in Ghidra
-  with the GameCube (32-bit PowerPC) language/compiler, which
-  usually selects a matching config automatically.
+- **Parse Configuration:** this is a *C configuration*, not a
+  processor — pick one for a 32-bit target (e.g. a GameCube/PowerPC
+  or generic 32-bit config). The critical setting is **pointer
+  size = 4 bytes**: with the default 64-bit config, `pointer
+  college` becomes 8 bytes and every following field shifts (struct
+  comes out `0x58+` instead of `0x54`, and Ghidra inserts padding
+  for `short` alignment). If you see that, open the configuration's
+  *Configure…/Edit* (pencil) view and set its data-type sizes:
+  `pointer` 4, `int` 4, `long` 4 — `byte` 1 and `short` 2 are
+  already right. Your program is loaded in Ghidra with the GameCube
+  language/compiler (processor `PowerPC:BE:32:Gekko` / `Gekko_Broadway`
+  — “BE” is big-endian, as used by the dump), which usually selects
+  a matching config automatically. (64/32 under *Program
+  Architecture* when importing the dump/binary refers to that
+  processor language, not this Parse Configuration.)
 - **Parse Options** (extra `-I`/`-D` flags): leave blank — the
   header includes nothing and defines nothing.
 - **Destination:** *Parse to Program* imports into the open

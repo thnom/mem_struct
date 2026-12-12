@@ -3,7 +3,7 @@
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -21,12 +21,12 @@ from PySide6.QtWidgets import (
 
 from mem_struct.dump import MemoryImage
 from mem_struct.inspector import CONVERSION_TYPES, byte_conversions
-from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette
+from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette, mono_font
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
 CELL_H = 24
 MIN_COLUMNS = 2
-MONOSPACE = "font-family: monospace; font-size: 11px;"
+MONOSPACE = "font-family: Menlo, Consolas, monospace; font-size: 11px;"
 
 
 class InspectorPane(QGroupBox):
@@ -169,7 +169,7 @@ class InspectorPane(QGroupBox):
         self.table.verticalHeader().setDefaultSectionSize(20)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         apply_selection_palette(self.table)
-        self.table.setFont(QFont("Monospace", 10))
+        self.table.setFont(mono_font(10))
         return self.table
 
     def _build_buttons(self) -> QHBoxLayout:

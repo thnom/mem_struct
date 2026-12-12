@@ -61,6 +61,7 @@ from mem_struct.ui.theme import (  # noqa: F401  (re-exported for tests/callers)
     SELECT_FG,
     SELECT_FG_QCOLOR,
     apply_selection_palette,
+    mono_font,
 )
 
 
@@ -638,7 +639,9 @@ class MemStructFormApp(QMainWindow):
         self.form_title_lbl.setStyleSheet("font-size: 13px; font-weight: bold;")
         header_bar.addWidget(self.form_title_lbl)
         self.form_addr_lbl = QLabel("0x00000000")
-        self.form_addr_lbl.setStyleSheet("font-family: monospace; color: #58a6ff;")
+        self.form_addr_lbl.setStyleSheet(
+            "font-family: Menlo, Consolas, monospace; color: #58a6ff;"
+        )
         header_bar.addWidget(self.form_addr_lbl)
         header_bar.addStretch()
 
@@ -686,7 +689,9 @@ class MemStructFormApp(QMainWindow):
         header_layout.addLayout(header_bar)
 
         self.record_raw_lbl = QLabel("Record Bytes: ")
-        self.record_raw_lbl.setStyleSheet("font-family: monospace; font-size: 12px;")
+        self.record_raw_lbl.setStyleSheet(
+            "font-family: Menlo, Consolas, monospace; font-size: 12px;"
+        )
         self.record_raw_lbl.setWordWrap(True)
         header_layout.addWidget(self.record_raw_lbl)
 
@@ -694,7 +699,7 @@ class MemStructFormApp(QMainWindow):
             "Selected Field Hex: (click any field row below)"
         )
         self.field_hex_focus_lbl.setStyleSheet(
-            "font-family: monospace; font-size: 12px; color: #7ee787;"
+            "font-family: Menlo, Consolas, monospace; font-size: 12px; color: #7ee787;"
         )
         header_layout.addWidget(self.field_hex_focus_lbl)
         self._set_header_expanded(False)
@@ -1095,7 +1100,7 @@ class MemStructFormApp(QMainWindow):
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
                 btn.setStyleSheet(
-                    "text-align: left; font-family: monospace; color: #8b949e; padding: 2px 6px;"
+                    "text-align: left; font-family: Menlo, Consolas, monospace; color: #8b949e; padding: 2px 6px;"
                 )
                 btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                 btn.customContextMenuRequested.connect(
@@ -1131,7 +1136,7 @@ class MemStructFormApp(QMainWindow):
         context menus behave like the list view.
         """
         self._grid_rows = []
-        font = QFont("Monospace", 10)
+        font = mono_font(10)
         computed = []
         fm = self.fontMetrics()
         max_label_width = 0
@@ -1226,7 +1231,7 @@ class MemStructFormApp(QMainWindow):
                 btn.setText(f"[RAW]  {hex_str}")
                 is_raw_sel = self._entry_selected("raw", payload)
                 btn.setStyleSheet(
-                    "text-align: left; font-family: monospace; color: #8b949e; padding: 2px 6px;"
+                    "text-align: left; font-family: Menlo, Consolas, monospace; color: #8b949e; padding: 2px 6px;"
                     + (
                         f" background-color: {SELECT_BG}; color: {SELECT_FG};"
                         if is_raw_sel
@@ -1273,7 +1278,7 @@ class MemStructFormApp(QMainWindow):
                     btn.setText(val_str)
                 is_selected = self._selected_key == self._field_key(f_name)
                 btn.setStyleSheet(
-                    "text-align: left; font-family: monospace; padding: 2px 6px; "
+                    "text-align: left; font-family: Menlo, Consolas, monospace; padding: 2px 6px; "
                     + (
                         f"background-color: {SELECT_BG}; color: {SELECT_FG};"
                         if is_selected

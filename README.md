@@ -99,9 +99,34 @@ it with **File → Parse C Source…** (older versions: Data Type Manager
 toolbar → Import ▸ C Header), picking the file as the source file.
 Edit the struct in the Data Type Manager, then re-export from Ghidra
 (right-click the type → Copy as C, or export the header) over
-`data/Player.h`; mem_struct hot-reloads it. Note Ghidra's C parser
-needs a “pointer” size matching your target (4 bytes here) — check
-its Parse Configuration if pointers come out 8 bytes. Field types map to big-endian interpretations:
+`data/Player.h`; mem_struct hot-reloads it.
+
+For the Parse C Source dialog with this header (no `#include`s, only
+Ghidra's built-in `byte`/`pointer`/`undefined` types):
+
+- **Source files to parse:** add `data/Player.h` (or your exported
+  defaults file). Nothing else — no include directories needed.
+- **Parse Configuration:** pick one for a 32-bit target if offered
+  (e.g. a GameCube/PowerPC or generic 32-bit config). The critical
+  setting is **pointer size = 4 bytes**: with the default 64-bit
+  config, `pointer college` becomes 8 bytes and every following
+  field shifts (struct comes out `0x58+` instead of `0x54`, and
+  Ghidra inserts padding for `short` alignment). If you see that,
+  open the configuration's *Configure…/Edit* (pencil) view and set
+  its data-type sizes: `pointer` 4, `int` 4, `long` 4 — `byte` 1 and
+  `short` 2 are already right. Your program is loaded in Ghidra
+  with the GameCube (32-bit PowerPC) language/compiler, which
+  usually selects a matching config automatically.
+- **Parse Options** (extra `-I`/`-D` flags): leave blank — the
+  header includes nothing and defines nothing.
+- **Destination:** *Parse to Program* imports into the open
+  program's Data Type Manager (what you want for editing/applying);
+  *Parse to File (.gdt)* just writes a type archive you can import
+  elsewhere later.
+
+After parsing, check `Player` in the Data Type Manager reports size
+`0x54` with `first_name` at offset `0x10` before applying it
+anywhere. Field types map to big-endian interpretations:
 `byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
 `double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
 

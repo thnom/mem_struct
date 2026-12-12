@@ -561,7 +561,9 @@ def test_informative_labels_are_selectable_consistently(
     window.close()
 
 
-def test_grid_cells_selectable_like_inspector(app: QApplication, tmp_path: Path) -> None:
+def test_grid_cells_selectable_like_inspector(
+    app: QApplication, tmp_path: Path
+) -> None:
     """Main grid label/value cells are selectable/copyable (click still selects field)."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QTableWidget

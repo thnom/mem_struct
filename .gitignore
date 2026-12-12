@@ -22,3 +22,6 @@ data/project.json
 *.bin
 *.dmp
 !data/demo.raw
+# Header backups written by the struct editor
+data/*.bak
+*.bak

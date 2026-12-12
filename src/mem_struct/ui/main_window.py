@@ -335,7 +335,13 @@ class MemStructFormApp(QMainWindow):
         self.grid_layout = QGridLayout(self.grid_widget)
         self.grid_layout.setContentsMargins(8, 8, 8, 8)
         self.grid_layout.setSpacing(10)
-        form_outer.addWidget(self.grid_widget, stretch=1)
+        # Grid scrolls when rows exceed pane height, instead of clipping.
+        self.grid_scroll = QScrollArea()
+        self.grid_scroll.setWidgetResizable(True)
+        self.grid_scroll.setWidget(self.grid_widget)
+        self.grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.grid_scroll.hide()
+        form_outer.addWidget(self.grid_scroll, stretch=1)
 
         v_split.addWidget(form_container)
         return form_outer
@@ -503,7 +509,7 @@ class MemStructFormApp(QMainWindow):
         self.btn_view_grid.setChecked(mode == "grid")
         # List view lives in a QScrollArea; grid view is shown directly.
         self.scroll.setVisible(mode == "list")
-        self.grid_widget.setVisible(mode == "grid")
+        self.grid_scroll.setVisible(mode == "grid")
         self._render_form_only()
 
     def _render_list_view(self, fmt_map) -> None:

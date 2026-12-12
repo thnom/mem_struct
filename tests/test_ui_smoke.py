@@ -85,7 +85,7 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     # Grid view: label/value pairs side by side, consistent column widths.
     window._set_view_mode("grid")
     app.processEvents()
-    assert window.grid_widget.isVisible() and not window.scroll.isVisible()
+    assert window.grid_scroll.isVisible() and not window.scroll.isVisible()
     assert window.grid_layout.columnCount() == 4
     label_widths = {window.grid_layout.columnMinimumWidth(c) for c in (0, 2)}
     assert len(label_widths) == 1 and label_widths.pop() >= 120
@@ -95,7 +95,7 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert window.grid_layout.rowCount() == (entry_count + 1) // 2
     window._set_view_mode("list")
     app.processEvents()
-    assert window.scroll.isVisible() and not window.grid_widget.isVisible()
+    assert window.scroll.isVisible() and not window.grid_scroll.isVisible()
     # Navigation re-renders without the PySide6 disconnect warning.
     window._go_to_record(1)
     app.processEvents()

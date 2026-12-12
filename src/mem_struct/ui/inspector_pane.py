@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from mem_struct.dump import MemoryImage
 from mem_struct.inspector import CONVERSION_TYPES, byte_conversions
+from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
 CELL_H = 24
@@ -167,6 +168,7 @@ class InspectorPane(QGroupBox):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(20)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        apply_selection_palette(self.table)
         self.table.setFont(QFont("Monospace", 10))
         return self.table
 
@@ -257,8 +259,7 @@ class InspectorPane(QGroupBox):
         for i, cell in enumerate(self._cells):
             selected = start <= i <= end
             cell.setStyleSheet(
-                MONOSPACE
-                + (" background-color: #1f3a5f; color: #ffffff;" if selected else "")
+                MONOSPACE + (" " + SELECT_STYLESHEET if selected else "")
             )
         count = end - start + 1
         noun = "byte" if count == 1 else "bytes"

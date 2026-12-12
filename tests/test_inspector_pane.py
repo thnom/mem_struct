@@ -202,3 +202,18 @@ def test_pane_set_endian_programmatic(app: QApplication) -> None:
     assert pane.btn_endian_le.isChecked()
     assert table_rows(pane)["u16"] == "1304"
     pane.close()
+
+
+def test_byte_cell_selection_is_yellow_not_blue(app: QApplication) -> None:
+    from mem_struct.ui.theme import SELECT_BG, SELECT_FG
+
+    pane = make_pane()
+    pane.set_data("gap", 0x80000010, GAP)
+    pane._on_cell_clicked(0)
+    sheet = pane._cells[0].styleSheet()
+    assert SELECT_BG in sheet and SELECT_FG in sheet
+    assert "#1f3a5f" not in sheet
+    pane._on_cell_clicked(1)
+    assert SELECT_BG in pane._cells[1].styleSheet()
+    assert SELECT_BG not in pane._cells[0].styleSheet()
+    pane.close()

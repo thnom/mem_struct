@@ -361,3 +361,34 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert window.record_counter_lbl.text().startswith("Record 1 of ")
     window.close()
+
+
+def test_all_selections_are_yellow(app: QApplication, tmp_path: Path) -> None:
+    """Inspector bytes, Memory Groups tree and datasheet share SELECT_BG."""
+    import mem_struct.ui.main_window as mw
+    from mem_struct.ui.theme import SELECT_BG, SELECT_FG
+
+    seed_project(tmp_path)
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    from PySide6.QtGui import QPalette
+
+    for widget in (window.sidebar_tree, window.datasheet):
+        pal = widget.palette()
+        hl = pal.brush(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight).color()
+        fg = pal.brush(
+            QPalette.ColorGroup.Active, QPalette.ColorRole.HighlightedText
+        ).color()
+        assert hl.name() == SELECT_BG.lower(), widget.objectName()
+        assert fg.name() == SELECT_FG.lower(), widget.objectName()
+    # Inspector byte cells use the same colours via stylesheet.
+    pane = window._inspector
+    pane.set_data("gap", 0x80000010, bytes.fromhex("1805"))
+    pane._on_cell_clicked(0)
+    assert SELECT_BG in pane._cells[0].styleSheet()
+    assert "#1f3a5f" not in pane._cells[0].styleSheet()
+    window.close()

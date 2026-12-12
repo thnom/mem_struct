@@ -52,6 +52,13 @@ from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
 from mem_struct.types import BE_TYPES, parse_hex_int, parse_int
 from mem_struct.ui.inspector_pane import InspectorPane
+from mem_struct.ui.theme import (  # noqa: F401  (re-exported for tests/callers)
+    SELECT_BG,
+    SELECT_BG_QCOLOR,
+    SELECT_FG,
+    SELECT_FG_QCOLOR,
+    apply_selection_palette,
+)
 
 
 def _default_data_dir() -> Path:
@@ -71,14 +78,6 @@ DEFAULT_DUMP = DATA_DIR / "demo.raw"
 # Grid view lays fields out as N side-by-side Description/Value pairs,
 # filled column-major (down one pair-column, then the next).
 GRID_PAIRS = 3
-
-# Selection highlight (grid value cells + list buttons). Yellow reads
-# clearly against both the plain and alternating-shaded rows, and
-# against the grey [RAW] text; kept on black text for contrast.
-SELECT_BG = "#f5c518"
-SELECT_FG = "#000000"
-SELECT_BG_QCOLOR = QColor(SELECT_BG)
-SELECT_FG_QCOLOR = QColor(SELECT_FG)
 
 
 def _list_icon() -> QIcon:
@@ -453,6 +452,7 @@ class MemStructFormApp(QMainWindow):
         self.sidebar_tree = QTreeWidget()
         self.sidebar_tree.setObjectName("sidebarTree")
         self.sidebar_tree.setHeaderHidden(True)
+        apply_selection_palette(self.sidebar_tree)
         self.sidebar_tree.itemClicked.connect(self._on_sidebar_item_clicked)
         groups_layout.addWidget(self.sidebar_tree)
         self._left_split.addWidget(self._groups_box)
@@ -741,6 +741,7 @@ class MemStructFormApp(QMainWindow):
         self.datasheet.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.datasheet.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.datasheet.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        apply_selection_palette(self.datasheet)
         self.datasheet.itemSelectionChanged.connect(self._on_table_selection_changed)
         # Copy support: Ctrl+C copies the selected row; right-click offers
         # row / whole-sheet TSV. Selection mode stays row-based.

@@ -63,6 +63,13 @@ commit history. For how to use/build the app, see `README.md`.
   zero-based (C-style); there is no `#` column.
 - **Hot reload**: `project.json`, `Player.h` and the dump are watched
   (250 ms debounce); selection is preserved across reloads.
+- **Direct editing**: double-click / context-menu Edit patches the in-memory dump
+  (`MemoryImage.write_bytes`; `editing.py` parses in displayed units incl.
+  `base_value`; deref-to-string pointers read-only, `[RAW]` gaps exact-length
+  hex). Nothing hits disk until File > Save Dump (atomic rename, `<dump>.bak`
+  of the previous file); `dirty` drives the `*` title/menu state, the undo stack
+  lives in the main window, and hot-reload prompts before discarding unsaved
+  edits (`_confirm_discard`, `_saving_dump` watcher suppression).
 
 ## Conventions
 

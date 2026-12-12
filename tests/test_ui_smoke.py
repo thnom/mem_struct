@@ -423,3 +423,56 @@ def test_raw_gaps_toggle_visible_and_synced(app: QApplication, tmp_path: Path) -
     assert window.show_raw_chk.isChecked()
     assert raw_count() > 0
     window.close()
+
+
+def test_edit_field_undo_and_save_dump(app: QApplication, tmp_path: Path) -> None:
+    """Double-click/context edit patches memory; Save writes file + .bak."""
+    import struct as _struct
+
+    import mem_struct.ui.main_window as mw
+
+    seed_project(tmp_path)
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    dump_path = tmp_path / "dump.raw"
+    original_bytes = dump_path.read_bytes()
+    # Stub the prompt dialog: edit weight(?) -- pick first u8 field
+    payload = next(
+        pay
+        for kind, pay in window._form_entries
+        if kind == "field" and pay["type"] in ("u8", "u16") and pay["offset"] >= 0
+    )
+    answers = iter(["0x2a"] if payload["type"] == "u8" else ["0x002a"])
+    window._edit_prompt = lambda title, hint, prefill: next(answers)  # noqa: ARG005
+    window._edit_field(payload)
+    app.processEvents()
+    off = payload["offset"]
+    fmt = ">B" if payload["type"] == "u8" else ">H"
+    assert _struct.unpack_from(fmt, window.project.image.data, off)[0] == 0x2A
+    assert window.project.image.dirty
+    assert window.act_save_dump.isEnabled() and "*" in window.act_save_dump.text()
+    assert dump_path.read_bytes() == original_bytes  # not saved yet
+    # Undo restores the byte and clears dirty
+    window.undo_edit()
+    app.processEvents()
+    assert _struct.unpack_from(fmt, window.project.image.data, off)[0] == (
+        original_bytes[off]
+        if payload["type"] == "u8"
+        else _struct.unpack_from(">H", original_bytes, off)[0]
+    )
+    assert not window.project.image.dirty
+    # Edit again + save: file updated, .bak holds the original
+    window._edit_prompt = lambda title, hint, prefill: (
+        "0x07" if payload["type"] == "u8" else "0x0007"
+    )  # noqa: ARG005
+    window._edit_field(payload)
+    window.save_dump_file()
+    app.processEvents()
+    assert dump_path.read_bytes()[off] == 0x07
+    assert (tmp_path / "dump.raw.bak").read_bytes() == original_bytes
+    assert not window.project.image.dirty
+    window.close()

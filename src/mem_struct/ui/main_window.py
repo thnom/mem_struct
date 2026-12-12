@@ -49,6 +49,14 @@ from PySide6.QtWidgets import (
 from mem_struct.cheader import parse_c_header
 from mem_struct.cheader_export import structs_map_to_c_header
 from mem_struct.dump import build_entries, record_tsv_lines
+from mem_struct.editing import (
+    EditError,
+    edit_prefill,
+    is_editable,
+    parse_field_bytes,
+    parse_raw_bytes,
+    save_image,
+)
 from mem_struct.formatting import DEREF_FORMATS, field_label, field_rule
 from mem_struct.inspector import inspect_bytes
 from mem_struct.project import Project, load_project
@@ -133,6 +141,8 @@ class MemStructFormApp(QMainWindow):
         self._form_rows: List[Tuple[str, Any, QPushButton]] = []
         self._grid_rows: List[Tuple[str, Any, Any]] = []  # (kind, payload, value item)
         self._connected_buttons: set = set()
+        self._undo_stack: List[Tuple[int, bytes, str]] = []
+        self._saving_dump: bool = False
 
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
@@ -180,11 +190,20 @@ class MemStructFormApp(QMainWindow):
             self._watcher.addPath(p)
 
     def _schedule_reload(self) -> None:
+        if self._saving_dump:
+            return  # our own Save Dump write; in-memory image is current
         # Editors often save non-atomically / emit several events; debounce.
         self._reload_timer.start()
 
     def _hot_reload(self) -> None:
         """Reload defaults from disk, preserving the current selection if possible."""
+        if getattr(self, "_discard_confirmed", False):
+            self._discard_confirmed = False
+        elif getattr(self.project.image, "dirty", False) and not self._confirm_discard(
+            "The dump on disk changed and you have unsaved edits."
+        ):
+            self.status_label.setText("Hot-reload skipped: unsaved edits kept")
+            return
         prev_group, prev_record = self.active_group_idx, self.record_idx
         prev_title = None
         if self.project.groups and 0 <= prev_group < len(self.project.groups):
@@ -197,6 +216,8 @@ class MemStructFormApp(QMainWindow):
             return
 
         self._refresh_watched_files()
+        self._undo_stack = []
+        self._sync_dirty_state()
         self._form_signature = None  # force form rows to rebuild with new labels/fmts
         self._update_mem_base_action()
 
@@ -285,6 +306,22 @@ class MemStructFormApp(QMainWindow):
         )
         file_menu.addSeparator()
         act(file_menu, "Load RAM Dump\u2026", self.load_dump_file)
+        self.act_save_dump = act(
+            file_menu,
+            "Save Dump",
+            self.save_dump_file,
+            shortcut=QKeySequence.StandardKey.Save,
+        )
+        self.act_save_dump.setToolTip(
+            "Write edits back to the dump file (previous version kept as .bak)"
+        )
+        self.act_undo_edit = act(
+            file_menu,
+            "Undo Edit",
+            self.undo_edit,
+            shortcut=QKeySequence.StandardKey.Undo,
+        )
+        act(file_menu, "Revert Dump (discard edits)", self.revert_dump_file)
 
         view_menu = bar.addMenu("View")
         self._build_view_menu(view_menu, act)
@@ -292,6 +329,7 @@ class MemStructFormApp(QMainWindow):
         mem_menu = bar.addMenu("Memory")
         self.act_mem_base = act(mem_menu, "Set Mem Base\u2026", self.apply_mem_base)
         self._update_mem_base_action()
+        self._sync_dirty_state()
 
     def _build_view_menu(self, view_menu, act) -> None:
         self.act_show_raw = act(
@@ -721,6 +759,7 @@ class MemStructFormApp(QMainWindow):
         self.grid_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.grid_table.setStyleSheet("QTableWidget { border: none; }")
         self.grid_table.itemClicked.connect(self._on_grid_item_clicked)
+        self.grid_table.itemDoubleClicked.connect(self._on_grid_item_double_clicked)
         self.grid_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid_table.customContextMenuRequested.connect(self._grid_context_menu)
         form_outer.addWidget(self.grid_table, stretch=1)
@@ -979,7 +1018,7 @@ class MemStructFormApp(QMainWindow):
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         item.setFont(font)
         item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
-        item.setToolTip(val_str)
+        item.setToolTip(val_str + "\nDouble-click to edit")
         if selected:
             item.setBackground(QBrush(SELECT_BG_QCOLOR))
             item.setForeground(QBrush(SELECT_FG_QCOLOR))
@@ -1080,6 +1119,8 @@ class MemStructFormApp(QMainWindow):
                 lbl_widget = QLabel(label)
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
+                btn.setToolTip("Double-click to edit raw bytes")
+                btn.mouseDoubleClickEvent = lambda ev, p=payload: self._edit_raw(p)
                 btn.setStyleSheet(
                     "text-align: left; font-family: monospace; color: #8b949e; padding: 2px 6px;"
                 )
@@ -1097,6 +1138,8 @@ class MemStructFormApp(QMainWindow):
                 lbl_widget = QLabel(f"{label}:")
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
+                btn.setToolTip("Double-click to edit value")
+                btn.mouseDoubleClickEvent = lambda ev, p=payload: self._edit_field(p)
                 btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                 btn.customContextMenuRequested.connect(
                     lambda pos, p=payload, b=btn: self._field_context_menu(
@@ -1282,7 +1325,9 @@ class MemStructFormApp(QMainWindow):
 
     # -- byte inspector ----------------------------------------------------
 
-    def _show_inspector(self, title: str, addr: int, data: bytes) -> None:
+    def _show_inspector(
+        self, title: str, addr: int, data: bytes, refresh_only: bool = False
+    ) -> None:
         """Show/retarget the byte inspector in the left pane's lower half.
 
         The inspector shares the left pane with Memory Groups, separated
@@ -1290,6 +1335,10 @@ class MemStructFormApp(QMainWindow):
         without resizing the whole left pane.
         """
         assert self._inspector is not None
+        if refresh_only:
+            if not self._inspector.isHidden():
+                self._inspector.set_data(title, addr, bytes(data))
+            return
         was_hidden = self._inspector.isHidden()
         if was_hidden:
             if self._left_collapsed:
@@ -1460,12 +1509,196 @@ class MemStructFormApp(QMainWindow):
             return None
         return (f"{payload['name']} target", target, data)
 
+    # -- direct editing --------------------------------------------------
+    # Double-clicking a grid/list value (or "Edit value…" in its context
+    # menu) prompts for a new value, validates it against the field type
+    # and project.json rules, and patches the in-memory dump. Nothing
+    # touches disk until File > Save Dump (which keeps a .bak), so
+    # Undo / Revert / hot-reload-prompt can still throw edits away.
+
+    def _confirm_discard(self, detail: str = "") -> bool:
+        text = "Discard unsaved dump edits and reload from disk?"
+        if detail:
+            text = detail + "\n" + text
+        return (
+            QMessageBox.question(
+                self,
+                "Unsaved edits",
+                text,
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Discard
+        )
+
+    def _sync_dirty_state(self) -> None:
+        dirty = bool(getattr(self.project.image, "dirty", False))
+        if hasattr(self, "act_save_dump"):
+            self.act_save_dump.setEnabled(dirty)
+            self.act_save_dump.setText("Save Dump *" if dirty else "Save Dump")
+        if hasattr(self, "act_undo_edit"):
+            self.act_undo_edit.setEnabled(bool(self._undo_stack))
+        title = "mem_struct — Grouped Sidebar, Access Form & Datasheet"
+        self.setWindowTitle(title + (" *" if dirty else ""))
+
+    def _apply_edit(self, addr: int, payload_bytes: bytes, what: str) -> None:
+        old = self.project.image.write_bytes(addr, payload_bytes)
+        if old == bytes(payload_bytes):
+            return
+        self._undo_stack.append((addr, old, what))
+        self._sync_dirty_state()
+        self._render_all(rebuild_table=True)
+        for kind, pay in self._form_entries:
+            if self._entry_selected(kind, pay):
+                t2, a2, raw_now = self._selected_bytes_for(kind, pay)
+                if raw_now:
+                    self._show_inspector(t2, a2, raw_now, refresh_only=True)
+                break
+        self.status_label.setText(f"{what} @ 0x{addr:08x} (unsaved — File > Save Dump)")
+
+    def _edit_prompt(self, title: str, hint: str, prefill: str) -> Optional[str]:
+        text, ok = QInputDialog.getText(self, title, f"{hint}:", text=prefill)
+        return text if ok else None
+
+    def _edit_field(self, payload: Any) -> None:
+        if not self.project.groups:
+            return
+        f_name, f_type = payload["name"], payload["type"]
+        fmt_map = self._current_fmt_map()
+        rule = field_rule(fmt_map, f_name)
+        label = field_label(fmt_map, f_name)
+        if not is_editable(f_type, rule, f_name):
+            QMessageBox.information(
+                self,
+                "Read-only field",
+                f"{label} points at a string in the dump, so its text "
+                "cannot be edited here. Edit the string table entry "
+                "directly, or change the pointer in project.json rules.",
+            )
+            return
+        _ea, chunk = self.project.image.get_record_bytes(
+            self.project.groups[self.active_group_idx], self.record_idx
+        )
+        f_off = int(payload["offset"])
+        size, code = BE_TYPES[f_type]
+        if chunk is None or f_off + size > len(chunk):
+            QMessageBox.warning(
+                self, "Out of bounds", "This field is outside the dump."
+            )
+            return
+        raw_val = struct.unpack_from(f">{code}", chunk, f_off)[0]
+        prefill, hint = edit_prefill(self.project.image, raw_val, f_type, rule, f_name)
+        addr = _ea + f_off
+        self._selected_key = self._field_key(f_name)
+        self.selected_field_name = f_name
+        text = self._edit_prompt(f"Edit {label}", hint, prefill)
+        if text is None:
+            return
+        try:
+            payload_bytes = parse_field_bytes(text, f_type, rule, f_name)
+        except EditError as exc:
+            QMessageBox.warning(self, "Invalid value", str(exc))
+            return
+        self._apply_edit(addr, payload_bytes, f"Edited {f_name}")
+
+    def _edit_raw(self, payload: Any) -> None:
+        start_o, end_o, label = payload
+        _ea, chunk = self.project.image.get_record_bytes(
+            self.project.groups[self.active_group_idx], self.record_idx
+        )
+        if chunk is None:
+            QMessageBox.warning(self, "Out of bounds", "This gap is outside the dump.")
+            return
+        prefill = chunk[start_o:end_o].hex(" ")
+        text = self._edit_prompt(
+            f"Edit {label}", f"Hex bytes ({end_o - start_o} expected)", prefill
+        )
+        if text is None:
+            return
+        try:
+            payload_bytes = parse_raw_bytes(text, end_o - start_o)
+        except EditError as exc:
+            QMessageBox.warning(self, "Invalid value", str(exc))
+            return
+        self._selected_key = self._raw_key(start_o, end_o)
+        self.selected_field_name = None
+        self._apply_edit(_ea + start_o, payload_bytes, f"Edited {label}")
+
+    def _on_grid_item_double_clicked(self, item: QTableWidgetItem) -> None:
+        row, col = item.row(), item.column()
+        if col % 2 == 0:
+            return
+        idx = self._grid_index(row, col)
+        if idx >= len(self._grid_rows):
+            return
+        kind, payload, _item = self._grid_rows[idx]
+        if kind == "raw":
+            self._edit_raw(payload)
+        else:
+            self._edit_field(payload)
+
+    def undo_edit(self) -> None:
+        if not self._undo_stack:
+            return
+        addr, old, what = self._undo_stack.pop()
+        try:
+            self.project.image.write_bytes(addr, old)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Undo failed", str(exc))
+            return
+        # Manual write may have re-dirtied / un-dirtied: recompute from stack+disk is
+        # overkill; dirty stays whatever write_bytes set (may stay True).
+        if not self._undo_stack:
+            self.project.image.dirty = False
+        self._sync_dirty_state()
+        self._render_all(rebuild_table=True)
+        self.status_label.setText(f"Undid: {what} @ 0x{addr:08x}")
+
+    def save_dump_file(self) -> None:
+        path = Path(self.project.dump_path)
+        if not str(path):
+            QMessageBox.warning(self, "No dump", "No dump file is loaded.")
+            return
+        if path.exists() and not path.is_file():
+            QMessageBox.warning(self, "Cannot save", f"{path} is not a file.")
+            return
+        self._saving_dump = True
+        try:
+            backup = save_image(self.project.image, path)
+        except OSError as exc:
+            QMessageBox.critical(self, "Save failed", f"Could not write {path}:\n{exc}")
+            return
+        finally:
+            self._saving_dump = False
+        self._undo_stack = []
+        self._sync_dirty_state()
+        self._refresh_watched_files()
+        msg = f"Saved dump: {path.name} ({len(self.project.image.data)} bytes)"
+        if backup:
+            msg += f" — previous version kept as {backup.name}"
+        self.status_label.setText(msg)
+
+    def revert_dump_file(self) -> None:
+        if getattr(self.project.image, "dirty", False) and not self._confirm_discard(
+            "Reload the dump from disk, throwing away unsaved edits?"
+        ):
+            return
+        if hasattr(self, "_reload_timer"):
+            self._reload_timer.stop()
+        self._discard_confirmed = True
+        self._hot_reload()
+
     def _field_context_menu(self, kind: str, payload: Any, pos) -> None:
         """Right-click menu on a form row: inspect + copy helpers."""
         title, addr, raw = self._selected_bytes_for(kind, payload)
         menu = QMenu(self)
         act_inspect = menu.addAction(f"Inspect bytes ({title})")
         act_inspect.triggered.connect(lambda: self._show_inspector(title, addr, raw))
+        act_edit = menu.addAction("Edit value\u2026")
+        if kind == "raw":
+            act_edit.triggered.connect(lambda: self._edit_raw(payload))
+        else:
+            act_edit.triggered.connect(lambda: self._edit_field(payload))
         target = self._pointer_target(kind, payload)
         if target is not None:
             t_title, t_addr, t_data = target
@@ -1857,6 +2090,8 @@ class MemStructFormApp(QMainWindow):
         self.project.image = type(self.project.image)(data, self.project.mem_base)
         self.project.dump_path = Path(path_str)
         self.project.dump_source = str(Path(path_str))
+        self._undo_stack = []
+        self._sync_dirty_state()
         self.status_label.setText(
             f"Loaded dump: {Path(path_str).name} ({len(data)} bytes)"
         )

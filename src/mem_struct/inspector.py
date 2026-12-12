@@ -38,6 +38,69 @@ CONVERSION_TYPES: List[Tuple[str, int]] = [
 
 UNAVAILABLE = "N/A"
 
+# Types whose value covers only part of a longer selection, anchored
+# as documented in byte_conversions (u8/char on the first byte, the
+# wide types on the last 2/4/8 bytes). str16/ascii span the whole run.
+_PARTIAL_TYPES = {
+    "u8",
+    "i8",
+    "char",
+    "u16",
+    "i16",
+    "u32",
+    "i32",
+    "float (f32)",
+    "ptr",
+    "u64",
+    "i64",
+    "double (f64)",
+}
+
+
+def ignored_bytes_note(data: bytes) -> str:
+    """One-line explanation when a selection is longer than a type.
+
+    Returns "" at exact widths (1/2/4/8 bytes). Otherwise it names
+    the bytes each family drops, e.g. for 3 bytes ``00 08 40``:
+    u8 reads the first byte, u16 the last two, and the first byte is
+    unused by the wide types -- flagging the implicit truncation
+    instead of leaving it silent (the ``00 08 40`` -> u16=8 trap).
+    """
+    n = len(data)
+    if n in (0, 1, 2, 4, 8):
+        return ""
+    parts = []
+    if n > 1:
+        parts.append(f"u8/i8/char read byte 0 only; bytes 1..{n - 1} ignored")
+    if n > 2:
+        parts.append(f"u16/i16 read bytes {n - 2}..{n - 1}; bytes 0..{n - 3} ignored")
+    if n > 4:
+        parts.append(
+            f"u32/i32/float/ptr read the last 4 bytes; bytes 0..{n - 5} ignored"
+        )
+    if n > 8:
+        parts.append(f"u64/i64/double read the last 8 bytes; bytes 0..{n - 9} ignored")
+    return (
+        "Partial read: " + "; ".join(parts) + " (str16/ascii use the whole selection)."
+    )
+
+
+def ignored_bytes_for(label: str, data: bytes) -> str:
+    """Tooltip text for one row whose value ignores part of ``data``."""
+    n = len(data)
+    size = dict(CONVERSION_TYPES).get(label)
+    if size is None or n <= size or label not in _PARTIAL_TYPES:
+        return ""
+    if size == 1:
+        return (
+            f"Reads byte 0 only (0x{data[0]:02x}); "
+            f"bytes 1..{n - 1} of the {n}-byte selection ({data[1:].hex(' ')}) ignored."
+        )
+    return (
+        f"Reads the last {size} byte(s) ({data[-size:].hex(' ')}); "
+        f"bytes 0..{n - size - 1} ({data[: n - size].hex(' ')}) ignored."
+    )
+
 
 def byte_conversions(
     image: Optional[MemoryImage],

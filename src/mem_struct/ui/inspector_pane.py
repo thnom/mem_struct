@@ -20,7 +20,12 @@ from PySide6.QtWidgets import (
 )
 
 from mem_struct.dump import MemoryImage
-from mem_struct.inspector import CONVERSION_TYPES, byte_conversions
+from mem_struct.inspector import (
+    CONVERSION_TYPES,
+    byte_conversions,
+    ignored_bytes_for,
+    ignored_bytes_note,
+)
 from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette, mono_font
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
@@ -78,6 +83,10 @@ class InspectorPane(QGroupBox):
         layout.addWidget(self._build_byte_grid())
         layout.addWidget(self._build_selection_label())
         layout.addWidget(self._build_conversions_table(), stretch=1)
+        self._ignored_lbl = QLabel("")
+        self._ignored_lbl.setWordWrap(True)
+        self._ignored_lbl.setStyleSheet(MONOSPACE + " color: #8b949e; font-size: 10px;")
+        layout.addWidget(self._ignored_lbl)
         layout.addLayout(self._build_buttons())
 
     def _build_title_row(self) -> QHBoxLayout:
@@ -311,10 +320,15 @@ class InspectorPane(QGroupBox):
                     f"Needs at least {needed.get(label, '?')} byte(s); "
                     f"{len(data)} selected"
                 )
+            elif available and data:
+                note = ignored_bytes_for(label, data)
+                if note:
+                    value_item.setToolTip(note)
             self.table.setItem(r, pair * 2, label_item)
             self.table.setItem(r, pair * 2 + 1, value_item)
         for col in (0, 2):
             self.table.resizeColumnToContents(col)
+        self._ignored_lbl.setText(ignored_bytes_note(data) if data else "")
 
     # -- copy --------------------------------------------------------------
 

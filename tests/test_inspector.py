@@ -139,3 +139,27 @@ def test_odd_length_selection_anchors_widest_type_on_tail() -> None:
     five = rows_dict(bytes.fromhex("0008403839"))
     assert five["u32"] == str(0x08403839)
     assert five["u16"] == str(0x3839)
+
+
+def test_ignored_bytes_note_flags_truncation() -> None:
+    from mem_struct.inspector import ignored_bytes_for, ignored_bytes_note
+
+    # Exact widths: nothing ignored, no note.
+    for hexd in ("05", "0008", "00084038", "1805003e003e0477"):
+        assert ignored_bytes_note(bytes.fromhex(hexd)) == ""
+        assert ignored_bytes_for("u16", bytes.fromhex(hexd)) in (
+            "",
+            ignored_bytes_for("u16", bytes.fromhex(hexd)),
+        )
+    # 3 bytes: the user's 00 08 40 case.
+    note = ignored_bytes_note(bytes.fromhex("000840"))
+    assert "bytes 1..2 ignored" in note and "bytes 0..0 ignored" in note
+    assert ignored_bytes_for("u16", bytes.fromhex("000840")) == (
+        "Reads the last 2 byte(s) (08 40); bytes 0..0 (00) ignored."
+    )
+    assert "bytes 1..2" in ignored_bytes_for("u8", bytes.fromhex("000840"))
+    # str16/ascii span the whole selection: never flagged.
+    assert ignored_bytes_for("ascii", bytes.fromhex("000840")) == ""
+    assert ignored_bytes_for("str16", bytes.fromhex("000840")) == ""
+    # Unavailable (too-short) types get the N/A tooltip instead.
+    assert ignored_bytes_for("u32", bytes.fromhex("0008")) == ""

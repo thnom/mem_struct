@@ -1,122 +1,207 @@
 # mem_struct
 
-View memory dumps as typed structs — Ghidra C headers as the single
-source of truth for layout, `data/project.json` for groups and
-per-field display overrides.
+A desktop viewer for binary memory dumps, presented as typed records.
 
-## Run
+You point it at a raw dump file (for example a GameCube RAM dump) and
+at a C struct describing one record. The program lays the dump out as
+an array of those records and shows each record as labelled fields
+with human-readable values — dereferenced strings, pointers followed
+to what they point at, offset-encoded numbers decoded, and so on —
+instead of a hex editor's offsets and raw bytes. Fields the struct
+doesn't cover are shown as raw gaps, and any bytes can be opened in a
+byte inspector that interprets them as standard integer, float and
+pointer types.
+
+Typical use: reverse-engineering or modding a game's memory layout,
+where the struct comes from a Ghidra export and the dump is a snapshot
+of RAM. The bundled example is the `Player` struct from an NFL 2K3
+dump.
+
+## Requirements
+
+- Python ≥ 3.9
+- [uv](https://docs.astral.sh/uv/) (installs dependencies and runs the app)
+
+## Quick start
 
 ```sh
-uv sync --group dev   # installs PySide6 + dev deps (pytest, ruff)
+uv sync --group dev   # installs PySide6 + dev tools (pytest, ruff)
 uv run mem-struct     # or: make run
 ```
 
-Requires Python ≥3.9 and [uv](https://docs.astral.sh/uv/). CI
-(`.github/workflows/ci.yml`) runs lint + tests + build on every push.
+On first run, if `data/project.json` doesn't exist, the app offers to
+create it from `data/project.example.json`. Edit its `dump_path` to
+point at your dump, and it reloads live — no restart needed.
 
-Defaults are loaded from `data/`:
+## Data files
 
-- `data/project.json` — your local config (gitignored; copy
-  `data/project.example.json` and set `dump_path` to your dump).
-  `mem_base`, `dump_path` (absolute ok, so a large dump can stay
-  outside this repo), `groups[]` (`base_addr`/`stride` may be
-  `"0x…"` hex strings), and `formats` overrides (only where needed
-  — everything else is derived from the header/types).
-- `data/Player.h` — Ghidra-exported C struct(s), parsed at startup
-  (no generated JSON copy to drift).
-- `data/demo.raw` — 4 KiB synthetic fallback dump if `dump_path`
-  is unset. Real dumps (`*.raw`/`*.bin`/`*.dmp`) are gitignored —
-  never commit one.
+Everything the program needs lives in `data/`:
 
-Editing `project.json`, `Player.h`, or the watched dump hot-reloads
-(debounced 250 ms, selection preserved).
+| File | Purpose |
+| --- | --- |
+| `Player.h` | Ghidra-exported C header. The single source of truth for record layout; parsed at startup. |
+| `project.json` | Your local configuration (gitignored): which dump to load, where the record arrays are, and per-field display overrides. |
+| `project.example.json` | Template for `project.json`. |
+| `demo.raw` | 4 KiB synthetic dump used when no `dump_path` is configured, so the app runs out of the box. |
 
-There is no top toolbar either: **File → Open Project JSON…**
-opens `data/project.json` in your default editor (saving hot-reloads
-the app; if the file doesn't exist yet you're offered boilerplate
-from `data/project.example.json` — File → New Project JSON does the
-same on demand), plus the Load actions (Structs JSON, C Header,
-Load Project JSON, Reload Defaults, RAM Dump under **File**),
-Raw Gaps / Hex View, pane toggles, the collapsible
-**Datasheet** (under **View** — hiding it gives the form the full
-column height) and the inspector **Big-/Little-Endian** choice
-(under **View**, mirrored by BE/LE buttons in the inspector pane), and
-Set Mem Base (under **Memory**, prompts for the address) live in
-the **native macOS menu bar at the top of the screen** — outside
-the window, so they cost no window height at all. The bottom strip
-is text-only (dump name/status). The form header is collapsible (chevron in its top-left): collapsed it
-shows just the group title/address, the List/Grid icon toggles, and
-Copy Record; expanded it also shows the record-bytes and selected-field
-hex detail rows. Giving the fields the full height matters — the view
-toggles between **Grid view** (the default: a compact table of
-Football Manager-style label/value pairs side by side — three
-pairs across (six columns), filled column-major — down the left
-column, then the middle, then the right:
-`Stat 1 | Value | Stat 16 | Value | Stat 31 | Value` /
-`Stat 2 | Value | Stat 17 …`, ⊞ icon, dense 22px rows with no
-per-field button gaps, alternate rows lightly shaded so consecutive
-fields are easy to tell apart) and **List view** (one field per row, ☰ icon).
-All ~45 fields fit on screen at three-wide without scrolling; all
-Description columns share one computed width and all Value columns
-stretch equally. Field
-clicks, right-click menus, the inspector pane, and Hex view behave the
-same in both views.
+Real dumps (`*.raw`, `*.bin`, `*.dmp`) and `data/project.json` are
+gitignored — keep dumps outside the repo and reference them by
+absolute path.
 
-## Per-field formatting (`formats` overrides)
+### `project.json`
 
-- `fmt`: `dec`/`hex`/`float`/`ptr`, or a string format that
-  dereferences the pointer: `str16be`, `str16le`, `str`, `ascii`.
-- `ref`: follow the pointer and preview its target —
-  `0x8099546c -> 00 80 00 0a …` (or the target's text, if it plainly
-  is a string). This is the **default for `p_`/`ptr_`-named pointer
-  fields** (e.g. `p_history` → label "History"), so no `formats`
-  entry is needed for them; an explicit `fmt` always wins. NULL,
-  out-of-bounds, and all-zero targets degrade to the bare address.
-  Right-click such a field → **Inspect target…** opens its bytes in
-  the inspector pane. When the target area gets a type defined in
-  Ghidra (a real struct), point the field at it and it will render
-  typed instead of as a hex preview.
-- `deref`: `[offsets…]` — follow pointer→pointer hops first, e.g.
-  college → string-table entry → name:
-  `{"fmt": "str16be", "deref": [0]}`.
-- `base_value`: added before display, for offset-encoded fields
-  (stored 25 with base 150 shows 175).
-- `also`: derived annotations appended after the value, e.g.
-  `{"fmt": "dec", "also": ["feet_inches"]}` shows `74 (6'2")`.
-- `label`: explicit label; otherwise C names are humanised
-  (`first_name`/`firstName` → "First name").
+```json
+{
+  "mem_base": "0x80000000",
+  "dump_path": "/absolute/path/to/your/mem1_dump.raw",
+  "groups": [
+    {
+      "category": "Player Arrays",
+      "title": "Array<Player>[53] @ 0x8047B7A4",
+      "struct": "Player",
+      "base_addr": "0x8047B7A4",
+      "count": 53,
+      "stride": "0x54"
+    }
+  ],
+  "formats": {
+    "Player": {
+      "college": { "fmt": "str16be", "deref": [0] }
+    }
+  }
+}
+```
 
-The left pane stacks **Memory Groups** (top) and the **byte
-inspector** (bottom) in one vertical splitter, sharing the pane
-width; the small ▾/▸ buttons in that pane's header collapse either
-section with a single press, ◀/▶ collapses the whole pane (or use
-View → Show Left Pane), and clicking a field re-opens the
-inspector section. Clicking any field or raw/unset row opens the
-byte inspector: a compact grid of the raw hex bytes
-where you click one byte (or shift-click for a range) and the table
-below converts *exactly those bytes* to the standard types. It
-always lists all ~14 types in two side-by-side Type/Value column
-pairs (so everything fits without scrolling); types the selection
-is too short for stay listed, greyed out as `N/A` — `05` gives
-u8/i8/char with float (f32), double (f64), u32/ptr, etc. greyed.
-A 4-byte selection also gives u32/i32/float (f32) and pointer
-candidates dereferenced against the dump (str16/ascii).
-Conversions use one global byte order —
-big-endian by default (the GameCube dump is BE), switchable to
-little-endian via View → Little-Endian or the BE/LE buttons in the
-inspector header — so each row shows a single value
-(`u16: 6149`) instead of a BE/LE pair.
-The pane retargets when you click another row, and can be hidden
-with its ✕ button. Records copy out as TSV (buttons, Ctrl+C,
-context menus).
+- `mem_base` — memory address of byte 0 of the dump. File offset of an
+  address is `address - mem_base`. (Menu: **Memory → Set Mem Base…**.)
+- `dump_path` — path to the dump file; absolute paths are fine.
+- `groups` — the record arrays shown in the Memory Groups pane. Each
+  names a struct, a `base_addr`, a `count` and a `stride` (record
+  size). Addresses and sizes may be hex strings (`"0x…"`) or numbers.
+- `formats` — optional per-field display overrides (below). Only
+  include fields that need them; everything else is derived from the
+  header and field types.
+
+Editing `project.json`, the C header, or the dump reloads the view
+automatically (debounced, current selection preserved).
+
+### C header
+
+Export structs from Ghidra (`struct Player { ... };`) and save them as
+a `.h` file, either as `data/Player.h` or loaded at runtime via
+**File → Load C Header…**. Field types map to big-endian interpretations:
+`byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
+`double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
+
+### Per-field formatting
+
+Without a `formats` entry, fields display by type: integers decimal,
+`float`/`double` as numbers, pointers as `0x…` addresses — with
+`p_`/`ptr_`-prefixed pointer fields (e.g. `p_history`) following the
+pointer and previewing the target by default. Labels are humanised
+from C names (`first_name`, `firstName` → "First name"; `p_history`
+→ "History").
+
+`formats` overrides, per struct and field:
+
+- `fmt` — `dec`, `hex`, `float`, `ptr`, or a dereferencing string
+  format: `str16be`, `str16le`, `str`, `ascii`.
+- `ref` — follow a pointer (through any `deref` hops) and preview its
+  target: `0x8099546c -> 00 80 00 0a …`, or its text if the target is
+  plainly a string. NULL, out-of-bounds and all-zero targets degrade
+  to the bare address.
+- `deref` — list of offsets to follow before reading, for
+  pointer-to-pointer chains, e.g. college → string-table entry → name:
+  `"college": {"fmt": "str16be", "deref": [0]}`.
+- `base_value` — added before display, for offset-encoded fields
+  (stored 25 with base 150 displays 175).
+- `also` — derived annotations appended to the value, e.g.
+  `{"fmt": "dec", "also": ["feet_inches"]}` displays `74 (6'2")`.
+  Other kinds: `hex`, `dec`.
+- `label` — explicit label instead of the humanised name.
+
+## Using the app
+
+The window has three areas:
+
+- **Left pane** — **Memory Groups** (tree of record arrays; select one
+  to browse its records) above the **byte inspector**. Either section
+  collapses with its ▾/▸ button, the whole pane with ◀/▶, or via
+  **View** menu toggles.
+- **Record form** (centre) — the selected record's fields. Grid view
+  (default) shows three label/value pairs side by side; List view
+  shows one field per row. Toggle with the ⊞/☰ icon buttons, or
+  collapse the header (chevron, top-left) to give fields full height.
+  Navigate records with the |< ◀ ▶ >| buttons or by typing a record
+  number. Fields the struct doesn't cover appear as `[RAW]` gaps.
+- **Datasheet** (bottom, collapsible via **View → Datasheet**) — all
+  records in the group as a table; select a row to load that record.
+  Zero-based, C-style indexing.
+
+Everything else is in the native menu bar at the top of the screen
+(macOS system menu bar; menu bar in the window elsewhere):
+
+- **File** — Open/New Project JSON (opens `data/project.json` in your
+  editor; boilerplate is created if missing), Load Structs JSON…,
+  Load C Header…, Load Project JSON…, Reload Defaults, Load RAM
+  Dump….
+- **View** — Raw Gaps (show/hide `[RAW]` rows), Hex View (raw field
+  bytes instead of pretty values), pane/datasheet toggles, and the
+  inspector byte order: Big-/Little-Endian.
+- **Memory** — Set Mem Base….
+
+The status strip at the bottom is text-only (loaded dump and size).
+
+### Byte inspector
+
+Click any field, `[RAW]` gap, or datasheet cell to open its bytes in
+the inspector (bottom-left pane). Click a byte cell to select it;
+shift-click to extend the selection to a range. Below the bytes, a
+table interprets exactly the selected bytes as standard types —
+u8/i8/char, u16/i16, u32/i32, float (f32) and pointer, u64/i64,
+double (f64), UTF-16 and ASCII strings — in the chosen byte order
+(big-endian by default; toggle in the pane header or **View** menu).
+All types are always listed in two side-by-side Type/Value columns;
+ones the selection is too short for are greyed out as `N/A`.
+Pointer values are dereferenced against the dump where possible.
+Right-click a pointer field → **Inspect target…** opens the bytes it
+points at. Close the pane with its ✕ button.
+
+### Copying
+
+Records copy out as TSV: **Copy Record** button, Ctrl+C, or
+right-click menus (copy pretty value, hex bytes, address, or
+inspector conversions; datasheet rows copy as TSV too).
 
 ## Develop
 
 ```sh
-make check      # ruff check + format --check + pytest
+make check      # ruff check + format --check + pytest (run before committing)
 make format     # auto-fix lint/format
 make test
-make build      # check, then uv build (wheel + sdist)
+make build      # check, then uv build (wheel + sdist into dist/)
+make run        # run the app
 ```
 
 Or directly: `uv run ruff check src tests`, `uv run pytest`.
+CI (`.github/workflows/ci.yml`) runs lint + tests + build on every push.
+
+## Layout
+
+```
+src/mem_struct/
+  app.py            entry point
+  cheader.py        Ghidra C header parser
+  dump.py           dump image, pointer dereferencing, record TSV
+  formatting.py     field formatting rules (fmt/ref/deref/base_value/also)
+  labels.py         label humanising, pointer-name detection
+  project.py        project.json loading
+  types.py          struct types, address parsing
+  inspector.py      byte conversions (pure logic)
+  ui/
+    theme.py        shared colours (selection yellow #ccc295)
+    inspector_pane.py  byte inspector pane
+    main_window.py  main window (menus, panes, form, datasheet)
+tests/              pytest suite (UI tests run headless/offscreen)
+data/               Player.h, project.example.json, demo.raw
+```

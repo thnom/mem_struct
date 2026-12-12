@@ -1,7 +1,8 @@
 """Shared UI colours so selection reads consistently everywhere."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 # Selection highlight (grid value cells, list buttons, inspector byte
 # cells, Memory Groups tree, datasheet). Muted yellow (#ccc295) reads
@@ -47,3 +48,15 @@ def apply_selection_palette(widget: QWidget) -> None:
         palette.setBrush(group, QPalette.ColorRole.Highlight, SELECT_BG_BRUSH)
         palette.setBrush(group, QPalette.ColorRole.HighlightedText, SELECT_FG_BRUSH)
     widget.setPalette(palette)
+
+
+def selectable(label: QLabel) -> QLabel:
+    """Allow mouse text selection (and copy) on a label; return it.
+
+    One rule everywhere -- informative text you may want to copy (field
+    titles, addresses, record bytes, inspector titles/selections) is
+    selectable; purely decorative captions are not. Keeps the main
+    grid header and the inspector pane consistent.
+    """
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label

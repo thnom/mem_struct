@@ -62,6 +62,7 @@ from mem_struct.ui.theme import (  # noqa: F401  (re-exported for tests/callers)
     SELECT_FG_QCOLOR,
     apply_selection_palette,
     mono_font,
+    selectable,
 )
 
 
@@ -410,8 +411,10 @@ class MemStructFormApp(QMainWindow):
         """Slim text-only status strip (no buttons/widgets)."""
         bar = self.statusBar()
         bar.setStyleSheet("QStatusBar { padding: 1px 4px; }")
-        self.status_label = QLabel(
-            f"{Path(self.project.dump_source).name} ({len(self.project.image.data)} bytes)"
+        self.status_label = selectable(
+            QLabel(
+                f"{Path(self.project.dump_source).name} ({len(self.project.image.data)} bytes)"
+            )
         )
         self.status_label.setStyleSheet("color: #8b949e;")
         self.status_label.setSizePolicy(
@@ -635,10 +638,10 @@ class MemStructFormApp(QMainWindow):
         self.btn_header_toggle.clicked.connect(self._toggle_header)
         header_bar.addWidget(self.btn_header_toggle)
 
-        self.form_title_lbl = QLabel("Form View")
+        self.form_title_lbl = selectable(QLabel("Form View"))
         self.form_title_lbl.setStyleSheet("font-size: 13px; font-weight: bold;")
         header_bar.addWidget(self.form_title_lbl)
-        self.form_addr_lbl = QLabel("0x00000000")
+        self.form_addr_lbl = selectable(QLabel("0x00000000"))
         self.form_addr_lbl.setStyleSheet(
             "font-family: Menlo, Consolas, monospace; color: #58a6ff;"
         )
@@ -688,15 +691,15 @@ class MemStructFormApp(QMainWindow):
         header_bar.addWidget(self.btn_edit_struct)
         header_layout.addLayout(header_bar)
 
-        self.record_raw_lbl = QLabel("Record Bytes: ")
+        self.record_raw_lbl = selectable(QLabel("Record Bytes: "))
         self.record_raw_lbl.setStyleSheet(
             "font-family: Menlo, Consolas, monospace; font-size: 12px;"
         )
         self.record_raw_lbl.setWordWrap(True)
         header_layout.addWidget(self.record_raw_lbl)
 
-        self.field_hex_focus_lbl = QLabel(
-            "Selected Field Hex: (click any field row below)"
+        self.field_hex_focus_lbl = selectable(
+            QLabel("Selected Field Hex: (click any field row below)")
         )
         self.field_hex_focus_lbl.setStyleSheet(
             "font-family: Menlo, Consolas, monospace; font-size: 12px; color: #7ee787;"
@@ -1096,7 +1099,7 @@ class MemStructFormApp(QMainWindow):
         for kind, payload in entries:
             if kind == "raw":
                 _, _, label = payload
-                lbl_widget = QLabel(label)
+                lbl_widget = selectable(QLabel(label))
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
                 btn.setStyleSheet(
@@ -1113,7 +1116,7 @@ class MemStructFormApp(QMainWindow):
             else:
                 f_name = payload["name"]
                 label = field_label(fmt_map, f_name)
-                lbl_widget = QLabel(f"{label}:")
+                lbl_widget = selectable(QLabel(f"{label}:"))
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
                 btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

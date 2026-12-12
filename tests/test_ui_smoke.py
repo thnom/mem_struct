@@ -507,3 +507,55 @@ def test_add_field_inserts_in_place_and_scrolls(
     app.processEvents()
     assert dialog.table.item(gap_row, 3).text() == "4"
     dialog.close()
+
+
+def test_informative_labels_are_selectable_consistently(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Titles/addresses/record bytes select in grid header AND inspector alike."""
+    from PySide6.QtCore import Qt
+
+    import mem_struct.ui.main_window as mw
+
+    seed_project(tmp_path)
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    window.show()
+    app.processEvents()
+
+    def selectable(widget) -> bool:
+        return bool(
+            widget.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+
+    # Main window header + status + record detail lines.
+    for widget in (
+        window.form_title_lbl,
+        window.form_addr_lbl,
+        window.record_raw_lbl,
+        window.field_hex_focus_lbl,
+        window.status_label,
+    ):
+        assert selectable(widget), type(widget).__name__
+    # Inspector pane: title, selection line and the partial hint.
+    pane = window._inspector
+    assert selectable(pane.title_lbl)
+    assert selectable(pane.selection_lbl)
+    assert selectable(pane._ignored_lbl)
+    # List-view field labels (built on demand) are selectable too.
+    window._set_view_mode("list")
+    app.processEvents()
+    from PySide6.QtWidgets import QFormLayout, QLabel
+
+    found = []
+    for i in range(window.fields_form_layout.rowCount()):
+        item = window.fields_form_layout.itemAt(i, QFormLayout.ItemRole.LabelRole)
+        lbl = item.widget() if item else None
+        if isinstance(lbl, QLabel):
+            found.append(selectable(lbl))
+    assert found and all(found)
+    window.close()

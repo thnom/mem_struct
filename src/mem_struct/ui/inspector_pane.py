@@ -26,7 +26,12 @@ from mem_struct.inspector import (
     ignored_bytes_for,
     ignored_bytes_note,
 )
-from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette, mono_font
+from mem_struct.ui.theme import (
+    SELECT_STYLESHEET,
+    apply_selection_palette,
+    mono_font,
+    selectable,
+)
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
 CELL_H = 24
@@ -86,6 +91,7 @@ class InspectorPane(QGroupBox):
         self._ignored_lbl = QLabel("")
         self._ignored_lbl.setWordWrap(True)
         self._ignored_lbl.setStyleSheet(MONOSPACE + " color: #8b949e; font-size: 10px;")
+        selectable(self._ignored_lbl)
         layout.addWidget(self._ignored_lbl)
         layout.addLayout(self._build_buttons())
 
@@ -93,9 +99,7 @@ class InspectorPane(QGroupBox):
         """Title label plus a compact BE/LE toggle (global byte order)."""
         self.title_lbl = QLabel("Click a field or raw/unset row to explore its bytes")
         self.title_lbl.setWordWrap(True)
-        self.title_lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        selectable(self.title_lbl)
         row = QHBoxLayout()
         row.addWidget(self.title_lbl, stretch=1)
         self._endian_group = QButtonGroup(self)
@@ -171,7 +175,7 @@ class InspectorPane(QGroupBox):
         self.selection_lbl = QLabel()
         self.selection_lbl.setStyleSheet(MONOSPACE)
         self.selection_lbl.setWordWrap(True)
-        return self.selection_lbl
+        return selectable(self.selection_lbl)
 
     def _build_conversions_table(self) -> QTableWidget:
         """Two Type/Value pairs side by side (4 cols), column-major."""

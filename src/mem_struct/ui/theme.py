@@ -53,10 +53,19 @@ def apply_selection_palette(widget: QWidget) -> None:
 def selectable(label: QLabel) -> QLabel:
     """Allow mouse text selection (and copy) on a label; return it.
 
-    One rule everywhere -- informative text you may want to copy (field
-    titles, addresses, record bytes, inspector titles/selections) is
-    selectable; purely decorative captions are not. Keeps the main
-    grid header and the inspector pane consistent.
+    Only for text that *is* content someone copies. Captions that
+    merely name a value (grid field labels, inspector type names like
+    ``i8``) stay unselectable -- see ``selectable_items`` for tables.
     """
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return label
+
+
+def selectable_items(label_item, value_item) -> None:
+    """Table pair rule: value selectable/copyable, label caption not.
+
+    ``First Name: | Thomas``  -> only ``Thomas`` selects.
+    ``i8:       | -108``      -> only ``-108`` selects.
+    """
+    label_item.setFlags(label_item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+    value_item.setFlags(value_item.flags() | Qt.ItemFlag.ItemIsSelectable)

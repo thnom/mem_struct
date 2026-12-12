@@ -557,7 +557,8 @@ def test_informative_labels_are_selectable_consistently(
         lbl = item.widget() if item else None
         if isinstance(lbl, QLabel):
             found.append(selectable(lbl))
-    assert found and all(found)
+    # List-view row captions ('First name:') stay unselectable, like grid labels.
+    assert found and not any(found)
     window.close()
 
 
@@ -580,14 +581,16 @@ def test_grid_cells_selectable_like_inspector(
     window.show()
     app.processEvents()
     assert window.grid_table.selectionMode() != QTableWidget.SelectionMode.NoSelection
-    seen = 0
     for r in range(window.grid_table.rowCount()):
         for c in range(window.grid_table.columnCount()):
             item = window.grid_table.item(r, c)
-            if item is not None and item.text():
-                assert item.flags() & Qt.ItemFlag.ItemIsSelectable, (r, c)
-                seen += 1
-    assert seen == 2 * len(window._grid_rows)
+            if item is None or not item.text():
+                continue
+            flag = bool(item.flags() & Qt.ItemFlag.ItemIsSelectable)
+            if c % 2 == 0:  # label captions
+                assert not flag, (r, c, item.text())
+            else:  # values
+                assert flag, (r, c, item.text())
     # Field click behaviour (yellow highlight via _selected_key) still works.
     _kind, pay, vitem = next(x for x in window._grid_rows if x[0] == "field")
     window._on_grid_item_clicked(window.grid_table.item(vitem.row(), vitem.column()))

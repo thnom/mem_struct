@@ -31,6 +31,7 @@ from mem_struct.ui.theme import (
     apply_selection_palette,
     mono_font,
     selectable,
+    selectable_items,
 )
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
@@ -194,8 +195,7 @@ class InspectorPane(QGroupBox):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(20)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        # Conversion cells are selectable/copyable, like the main
-        # grid's label/value cells.
+        # Values are selectable/copyable; type captions (u8, i8...) are not.
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
         apply_selection_palette(self.table)
@@ -321,8 +321,7 @@ class InspectorPane(QGroupBox):
             pair, r = divmod(i, n_rows) if n_rows else (0, 0)
             label_item = QTableWidgetItem(label)
             value_item = QTableWidgetItem(value)
-            for item in (label_item, value_item):
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsSelectable)
+            selectable_items(label_item, value_item)  # only the value selects
             if not available and data:
                 for item in (label_item, value_item):
                     item.setForeground(QColor(grey))

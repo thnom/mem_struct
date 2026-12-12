@@ -63,6 +63,7 @@ from mem_struct.ui.theme import (  # noqa: F401  (re-exported for tests/callers)
     apply_selection_palette,
     mono_font,
     selectable,
+    selectable_items,
 )
 
 
@@ -740,9 +741,9 @@ class MemStructFormApp(QMainWindow):
         self.grid_table.verticalHeader().setDefaultSectionSize(22)
         self.grid_table.setShowGrid(False)
         self.grid_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        # Cells are selectable/copyable (labels included), like the
-        # inspector conversions; field selection still drives the
-        # yellow highlight via itemClicked, independent of Qt's own.
+        # Value cells are selectable/copyable; label captions are not.
+        # Field selection still drives the yellow highlight via
+        # itemClicked, independent of Qt's own cell selection.
         self.grid_table.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection
         )
@@ -990,7 +991,7 @@ class MemStructFormApp(QMainWindow):
         self, text: str, max_lab: int, shaded: bool = False
     ) -> QTableWidgetItem:
         item = QTableWidgetItem(text)
-        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsSelectable)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)  # caption
         item.setTextAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -1108,7 +1109,7 @@ class MemStructFormApp(QMainWindow):
         for kind, payload in entries:
             if kind == "raw":
                 _, _, label = payload
-                lbl_widget = selectable(QLabel(label))
+                lbl_widget = QLabel(label)  # caption: not selectable
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
                 btn.setStyleSheet(
@@ -1125,7 +1126,7 @@ class MemStructFormApp(QMainWindow):
             else:
                 f_name = payload["name"]
                 label = field_label(fmt_map, f_name)
-                lbl_widget = selectable(QLabel(f"{label}:"))
+                lbl_widget = QLabel(f"{label}:")  # caption: not selectable
                 btn = QPushButton("")
                 btn.setFixedHeight(34)
                 btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

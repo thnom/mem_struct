@@ -5,6 +5,11 @@ Endianness is a single global choice (``endian``: ``">"`` big-endian,
 dump is BE. Rows show ONE value in the chosen byte order rather than
 both, so reading them is unambiguous. There is deliberately no
 "hex" row — the caller is already looking at the hex.
+
+Every type is always listed, in a stable order. Types the selected
+bytes are too short for report ``("N/A", False)`` so the UI can grey
+them out instead of types popping in and out of existence as the
+selection grows.
 """
 
 import math
@@ -13,35 +18,69 @@ from typing import List, Optional, Tuple
 
 from mem_struct.dump import MemoryImage
 
+# (label, bytes needed); order is the display order.
+CONVERSION_TYPES: List[Tuple[str, int]] = [
+    ("u8", 1),
+    ("i8", 1),
+    ("char", 1),
+    ("u16", 2),
+    ("i16", 2),
+    ("str16", 2),
+    ("u32", 4),
+    ("i32", 4),
+    ("float (f32)", 4),
+    ("ptr", 4),
+    ("u64", 8),
+    ("i64", 8),
+    ("double (f64)", 8),
+    ("ascii", 1),
+]
+
+UNAVAILABLE = "N/A"
+
 
 def byte_conversions(
     image: Optional[MemoryImage],
     data: bytes,
     endian: str = ">",
-) -> List[Tuple[str, str]]:
+) -> List[Tuple[str, str, bool]]:
     """Interpret ``data`` as standard types in the given byte order.
 
     ``endian`` is a struct prefix: ``">"`` (big, the default) or
-    ``"<"`` (little). A 1-byte selection (e.g. ``05``) yields only
-    the 1-byte types; wider selections add u16, then u32/f32/ptr,
-    then u64/f64. When ``data`` is longer than a type, its first
+    ``"<"`` (little). Returns one ``(label, value, available)`` per
+    entry in ``CONVERSION_TYPES``, always in the same order. Types
+    needing more bytes than ``data`` has get ``("N/A", False)`` --
+    e.g. a 1-byte selection (``05``) still lists float/double,
+    greyed out. When ``data`` is longer than a type, its first
     bytes are used.
     """
     if not data:
-        return [("(no bytes)", "")]
-    rows: List[Tuple[str, str]] = [
-        ("u8", str(data[0])),
-        ("i8", str(struct.unpack(">b", data[:1])[0])),
-        ("char", _char_repr(data[0])),
+        return [
+            (label, "(no bytes)" if i == 0 else UNAVAILABLE, False)
+            for i, (label, _n) in enumerate(CONVERSION_TYPES)
+        ]
+    values = _available_values(image, data, endian)
+    return [
+        (label, values[label], True) if label in values else (label, UNAVAILABLE, False)
+        for label, _n in CONVERSION_TYPES
     ]
+
+
+def _available_values(image: Optional[MemoryImage], data: bytes, endian: str) -> dict:
+    """Label -> text for exactly the types ``data`` is long enough for."""
+    values = {
+        "u8": str(data[0]),
+        "i8": str(struct.unpack(">b", data[:1])[0]),
+        "char": _char_repr(data[0]),
+        "ascii": repr(_ascii_repr(data)),
+    }
     if len(data) >= 2:
-        rows.extend(_two_byte_rows(data, endian))
+        values.update(dict(_two_byte_rows(data, endian)))
     if len(data) >= 4:
-        rows.extend(_four_byte_rows(image, data, endian))
+        values.update(dict(_four_byte_rows(image, data, endian)))
     if len(data) >= 8:
-        rows.extend(_eight_byte_rows(data, endian))
-    rows.append(("ascii", repr(_ascii_repr(data))))
-    return rows
+        values.update(dict(_eight_byte_rows(data, endian)))
+    return values
 
 
 def inspect_bytes(
@@ -59,7 +98,8 @@ def inspect_bytes(
     lines.extend(_byte_rows(addr, data))
     lines.append("Conversions (whole range):")
     lines.extend(
-        f"  {label}: {value}" for label, value in byte_conversions(image, data, endian)
+        f"  {label}: {value}"
+        for label, value, _avail in byte_conversions(image, data, endian)
     )
     return "\n".join(lines)
 

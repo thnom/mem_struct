@@ -94,10 +94,14 @@ View → Show Left Pane), and clicking a field re-opens the
 inspector section. Clicking any field or raw/unset row opens the
 byte inspector: a compact grid of the raw hex bytes
 where you click one byte (or shift-click for a range) and the table
-below converts *exactly those bytes* to the standard types they're
-long enough for — `05` gives u8/i8/char, a 4-byte selection also
-gives u32/i32/float (f32) and pointer candidates dereferenced against the
-dump (str16/ascii). Conversions use one global byte order —
+below converts *exactly those bytes* to the standard types. It
+always lists all ~14 types in two side-by-side Type/Value column
+pairs (so everything fits without scrolling); types the selection
+is too short for stay listed, greyed out as `N/A` — `05` gives
+u8/i8/char with float (f32), double (f64), u32/ptr, etc. greyed.
+A 4-byte selection also gives u32/i32/float (f32) and pointer
+candidates dereferenced against the dump (str16/ascii).
+Conversions use one global byte order —
 big-endian by default (the GameCube dump is BE), switchable to
 little-endian via View → Little-Endian or the BE/LE buttons in the
 inspector header — so each row shows a single value

@@ -3,7 +3,7 @@
 from typing import List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtGui import QColor, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from mem_struct.dump import MemoryImage
-from mem_struct.inspector import byte_conversions
+from mem_struct.inspector import CONVERSION_TYPES, byte_conversions
 
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
 CELL_H = 24
@@ -33,10 +33,13 @@ class InspectorPane(QGroupBox):
 
     Each byte is a clickable cell in a compact grid: click selects one
     byte, shift-click extends the selection to a range. The compact
-    conversions table below shows the standard-type interpretations
-    for exactly the selected bytes in the pane's chosen byte order
-    (big-endian by default; toggle BE/LE in the pane header or the
-    View menu), so selecting ``05`` shows just the 1-byte types.
+    conversions table below shows every standard type in two
+    side-by-side key/value columns (down the left pair, then the
+    right) for exactly the selected bytes, in the pane's chosen
+    byte order (big-endian by default; toggle BE/LE in the pane
+    header or the View menu). Types the selection is too short for
+    stay listed, greyed out as N/A -- e.g. selecting ``05`` still
+    shows float/double -- so the table never scrolls or reshapes.
     """
 
     # Emitted by the ✕ button only (not by external setVisible calls), so
@@ -148,13 +151,19 @@ class InspectorPane(QGroupBox):
         return self.selection_lbl
 
     def _build_conversions_table(self) -> QTableWidget:
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Type", "Value (selected bytes)"])
+        """Two Type/Value pairs side by side (4 cols), column-major."""
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Type", "Value", "Type", "Value"])
         self.table.horizontalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
-        )
+        for col in (0, 2):
+            self.table.horizontalHeader().setSectionResizeMode(
+                col, QHeaderView.ResizeMode.ResizeToContents
+            )
+        for col in (1, 3):
+            self.table.horizontalHeader().setSectionResizeMode(
+                col, QHeaderView.ResizeMode.Stretch
+            )
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(20)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -261,11 +270,26 @@ class InspectorPane(QGroupBox):
 
     def _refresh_table(self, data: bytes) -> None:
         rows = byte_conversions(self._image, data, self._endian)
-        self.table.setRowCount(len(rows))
-        for r, (label, value) in enumerate(rows):
-            self.table.setItem(r, 0, QTableWidgetItem(label))
-            self.table.setItem(r, 1, QTableWidgetItem(value))
-        self.table.resizeColumnToContents(0)
+        n_rows = (len(rows) + 1) // 2  # two Type/Value pairs across
+        self.table.setRowCount(n_rows)
+        needed = dict(CONVERSION_TYPES)
+        grey = self.palette().placeholderText().color()
+        for i, (label, value, available) in enumerate(rows):
+            # Column-major: down the left pair column, then the right.
+            pair, r = divmod(i, n_rows) if n_rows else (0, 0)
+            label_item = QTableWidgetItem(label)
+            value_item = QTableWidgetItem(value)
+            if not available and data:
+                for item in (label_item, value_item):
+                    item.setForeground(QColor(grey))
+                value_item.setToolTip(
+                    f"Needs at least {needed.get(label, '?')} byte(s); "
+                    f"{len(data)} selected"
+                )
+            self.table.setItem(r, pair * 2, label_item)
+            self.table.setItem(r, pair * 2 + 1, value_item)
+        for col in (0, 2):
+            self.table.resizeColumnToContents(col)
 
     # -- copy --------------------------------------------------------------
 
@@ -273,7 +297,7 @@ class InspectorPane(QGroupBox):
         start, end = self._selected
         text = "\n".join(
             f"{label}: {value}"
-            for label, value in byte_conversions(
+            for label, value, _avail in byte_conversions(
                 self._image, self._data[start : end + 1], self._endian
             )
         )

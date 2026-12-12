@@ -20,10 +20,23 @@ def app() -> QApplication:
 
 
 def table_rows(pane: InspectorPane) -> dict:
+    """label -> value reading both Type/Value pairs (cols 0-1 and 2-3)."""
     rows = {}
     for r in range(pane.table.rowCount()):
-        rows[pane.table.item(r, 0).text()] = pane.table.item(r, 1).text()
+        for c0 in (0, 2):
+            label = pane.table.item(r, c0)
+            if label is not None and label.text():
+                rows[label.text()] = pane.table.item(r, c0 + 1).text()
     return rows
+
+
+def table_position(pane: InspectorPane, label: str):
+    for r in range(pane.table.rowCount()):
+        for c0 in (0, 2):
+            item = pane.table.item(r, c0)
+            if item is not None and item.text() == label:
+                return r, c0
+    return None
 
 
 def make_pane() -> InspectorPane:
@@ -41,7 +54,27 @@ def test_single_byte_selection_shows_only_byte_types(
     rows = table_rows(pane)
     assert rows["u8"] == "5"
     assert "hex" not in rows  # the hex is what's selected; no row needed
-    assert "u32" not in rows
+    # Wider types stay listed, greyed + N/A (not popped in/out).
+    assert rows["u32"] == "N/A"
+    assert rows["float (f32)"] == "N/A"
+    assert rows["double (f64)"] == "N/A"
+    assert pane.table.columnCount() == 4
+    assert pane.table.rowCount() == 7  # 14 types in 2 pairs: no scrolling
+    # Column-major: 8th type (i32) starts the right-hand pair at row 0.
+    assert table_position(pane, "i32") == (0, 2) or table_position(pane, "u32") == (
+        6,
+        0,
+    )
+    # Float value cell is greyed (placeholder colour) with a tooltip.
+    for r in range(pane.table.rowCount()):
+        for c0 in (0, 2):
+            if pane.table.item(r, c0).text() == "float (f32)":
+                val = pane.table.item(r, c0 + 1)
+                assert val.text() == "N/A"
+                assert "Needs at least 4 byte" in val.toolTip()
+                assert (
+                    val.foreground().color() == pane.palette().placeholderText().color()
+                )
     assert "+0x01..+0x01" in pane.selection_lbl.text()
     pane.close()
 
@@ -61,7 +94,7 @@ def test_range_selection_and_retarget(app: QApplication) -> None:
 
     pane.set_data("other", 0x80000020, b"\x05")
     assert pane.selected_bytes() == b"\x05"
-    assert "u32" not in table_rows(pane)
+    assert table_rows(pane)["u32"] == "N/A"
     pane.close()
 
 
@@ -72,8 +105,10 @@ def test_eight_byte_selection_is_compact(app: QApplication) -> None:
     pane._shift_held = lambda: True  # type: ignore[method-assign]
     pane._on_cell_clicked(7)
     rows = table_rows(pane)
-    # 1-byte(3) + 2-byte(3) + 4-byte(4) + 8-byte(3) + ascii(1) = 14 rows,
-    # no horizontal scrolling needed because BE/LE share a row.
+    # All 14 types always present (1+2+4+8-byte groups + ascii);
+    # shown as 7 physical rows x two Type/Value pairs, so no scrolling.
+    assert pane.table.rowCount() == 7 and pane.table.columnCount() == 4
+    assert "N/A" not in rows.values()
     assert set(rows) == {
         "u8",
         "i8",

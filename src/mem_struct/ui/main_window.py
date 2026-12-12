@@ -66,6 +66,10 @@ DEFAULT_STRUCT_HEADER = DATA_DIR / "Player.h"
 DEFAULT_PROJECT = DATA_DIR / "project.json"
 DEFAULT_DUMP = DATA_DIR / "demo.raw"
 
+# Grid view lays fields out as N side-by-side Description/Value pairs,
+# filled column-major (down one pair-column, then the next).
+GRID_PAIRS = 3
+
 
 def _list_icon() -> QIcon:
     """Three-line list glyph for the List-view toggle."""
@@ -594,15 +598,16 @@ class MemStructFormApp(QMainWindow):
         form_outer.addWidget(self.scroll, stretch=1)
 
         # Grid view: a compact table of label/value pairs side by side
-        # (Football Manager style). Cols: [Label, Value, Label, Value] —
-        # both Label columns share one width, both Value columns stretch.
+        # (Football Manager style), GRID_PAIRS pairs across. All
+        # Description columns share one width, all Value columns stretch.
         # Dense 22px rows with no cell padding keep ~30 fields on screen.
+        # Alternating rows get a slight background shade (set per item
+        # in _render_grid_view) so consecutive fields are easy to tell
+        # apart when reading down a column.
         self.grid_table = QTableWidget()
         self.grid_table.setObjectName("gridTable")
-        self.grid_table.setColumnCount(4)
-        self.grid_table.setHorizontalHeaderLabels(
-            ["Description", "Value", "Description", "Value"]
-        )
+        self.grid_table.setColumnCount(2 * GRID_PAIRS)
+        self.grid_table.setHorizontalHeaderLabels(["Description", "Value"] * GRID_PAIRS)
         self.grid_table.horizontalHeader().setVisible(False)
         self.grid_table.verticalHeader().setVisible(False)
         self.grid_table.verticalHeader().setDefaultSectionSize(22)
@@ -833,16 +838,35 @@ class MemStructFormApp(QMainWindow):
             return label, f"{field_hex}  (+0x{f_off:02x})", field_hex
         return label, val_str, chunk[f_off : f_off + size].hex(" ")
 
-    def _grid_label_item(self, text: str, max_lab: int) -> QTableWidgetItem:
+    def _shade_brush(self) -> QBrush:
+        """Slightly shaded brush for alternating grid rows.
+
+        Derived from the palette base colour so it stays subtle on
+        both light and dark themes (a fixed grey would clash with one).
+        """
+        base = self.palette().base().color()
+        lum = 0.299 * base.red() + 0.587 * base.green() + 0.114 * base.blue()
+        return QBrush(base.darker(108) if lum > 128 else base.lighter(118))
+
+    def _grid_label_item(
+        self, text: str, max_lab: int, shaded: bool = False
+    ) -> QTableWidgetItem:
         item = QTableWidgetItem(text)
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         item.setTextAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        if shaded:
+            item.setBackground(self._shade_brush())
         return item
 
     def _grid_value_item(
-        self, val_str: str, font: QFont, selected: bool, is_raw: bool
+        self,
+        val_str: str,
+        font: QFont,
+        selected: bool,
+        is_raw: bool,
+        shaded: bool = False,
     ) -> QTableWidgetItem:
         item = QTableWidgetItem(val_str)
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
@@ -852,8 +876,11 @@ class MemStructFormApp(QMainWindow):
         if selected:
             item.setBackground(QBrush(Qt.GlobalColor.darkBlue))
             item.setForeground(QBrush(Qt.GlobalColor.white))
-        elif is_raw:
-            item.setForeground(QBrush(Qt.GlobalColor.gray))
+        else:
+            if shaded:
+                item.setBackground(self._shade_brush())
+            if is_raw:
+                item.setForeground(QBrush(Qt.GlobalColor.gray))
         return item
 
     def _grid_index(self, row: int, col: int) -> int:
@@ -955,10 +982,12 @@ class MemStructFormApp(QMainWindow):
                 self._form_rows.append(("field", payload, btn))
 
     def _render_grid_view(self, fmt_map, chunk, elem_addr) -> None:
-        """Compact table: two label/value pairs per dense 22px row.
+        """Compact table: GRID_PAIRS label/value pairs per dense 22px row.
 
-        Both Description columns get the widest label's width; both Value
-        columns stretch equally. Value cells keep their field's payload in
+        All Description columns get the widest label's width; all Value
+        columns stretch equally. Alternate physical rows are lightly
+        shaded so consecutive fields read clearly. Value cells keep
+        their field's payload in
         _grid_rows (in logical field order) so clicks and
         context menus behave like the list view.
         """
@@ -975,13 +1004,13 @@ class MemStructFormApp(QMainWindow):
             computed.append((kind, payload, label, val_str, field_hex))
         max_lab = max(max_label_width, 120)
 
-        n_pairs = 2
+        n_pairs = GRID_PAIRS
         rows = (len(computed) + n_pairs - 1) // n_pairs if computed else 0
         if rows:
             self.grid_table.setRowCount(rows)
-            for c in range(0, 4, 2):
+            for c in range(0, 2 * n_pairs, 2):
                 self.grid_table.setColumnWidth(c, max_lab)
-            for c in (1, 3):
+            for c in range(1, 2 * n_pairs, 2):
                 self.grid_table.horizontalHeader().setSectionResizeMode(
                     c, QHeaderView.ResizeMode.Stretch
                 )
@@ -990,11 +1019,16 @@ class MemStructFormApp(QMainWindow):
                 # the second -- so scanning goes down, then up, across.
                 pair, row = divmod(i, rows)
                 lcol, vcol = pair * 2, pair * 2 + 1
+                shaded = row % 2 == 1
                 self.grid_table.setItem(
-                    row, lcol, self._grid_label_item(f"{label}:", max_lab)
+                    row,
+                    lcol,
+                    self._grid_label_item(f"{label}:", max_lab, shaded),
                 )
                 is_sel = kind == "field" and self.selected_field_name == payload["name"]
-                vitem = self._grid_value_item(val_str, font, is_sel, kind == "raw")
+                vitem = self._grid_value_item(
+                    val_str, font, is_sel, kind == "raw", shaded
+                )
                 vitem.setData(Qt.ItemDataRole.UserRole, field_hex)
                 self.grid_table.setItem(row, vcol, vitem)
                 self._grid_rows.append((kind, payload, vitem))

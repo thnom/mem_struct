@@ -107,27 +107,53 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     assert window._view_mode == "grid"
     assert window.btn_view_grid.isChecked() and not window.btn_view_list.isChecked()
     assert window.grid_table.isVisible() and not window.scroll.isVisible()
-    assert window.grid_table.columnCount() == 4
+    # Three Description/Value pairs across (6 columns), all label
+    # columns sharing one width.
+    assert window.grid_table.columnCount() == 6
     assert window.grid_table.columnWidth(0) == window.grid_table.columnWidth(2)
+    assert window.grid_table.columnWidth(2) == window.grid_table.columnWidth(4)
     assert window.grid_table.columnWidth(0) >= 120
     assert window.grid_table.verticalHeader().defaultSectionSize() <= 24
     entry_count = len(window._form_entries)
-    assert window.grid_table.rowCount() == (entry_count + 1) // 2
-    # Column-major fill: left column top-to-bottom first, then right
-    # (down, then up) -- item order in _grid_rows is logical field order.
+    rows_n = (entry_count + 2) // 3
+    assert window.grid_table.rowCount() == rows_n
+    # Column-major fill: down the first pair column, then the next two
+    # -- item order in _grid_rows is logical field order.
     positions = {}
     for idx, (_k, _pay, vitem) in enumerate(window._grid_rows):
         positions[idx] = (vitem.row(), vitem.column())
-    rows_n = window.grid_table.rowCount()
     assert positions[0] == (0, 1)
     if entry_count > 2:
         assert positions[1] == (1, 1)  # straight down the left column
         assert positions[2] == (2, 1) if rows_n > 2 else positions[2] == (0, 3)
     if entry_count > rows_n:
-        assert positions[rows_n] == (0, 3)  # wraps to top of right column
+        assert positions[rows_n] == (0, 3)  # wraps to top of middle column
+    if entry_count > 2 * rows_n:
+        assert positions[2 * rows_n] == (0, 5)  # then top of right column
     # Click routing follows the same column-major mapping.
     for idx, (r, c) in positions.items():
         assert window._grid_index(r, c) == idx
+    # Alternating-row shading: odd physical rows carry a background
+    # brush on both cells; even rows are plain (selection still wins).
+    from PySide6.QtWidgets import QTableWidgetItem as _Item
+
+    plain = _Item("x").background()  # Qt's default (unshaded) brush
+
+    def _shaded(item) -> bool:
+        brush = item.background()
+        return brush.color() != plain.color()
+
+    if rows_n > 1:
+        assert not _shaded(window.grid_table.item(0, 1))
+        assert _shaded(window.grid_table.item(1, 1))
+        assert _shaded(window.grid_table.item(1, 0))  # label cell too
+        # ...and the shade differs from an even row's value cell
+        assert (
+            window.grid_table.item(1, 1).background().color()
+            != window.grid_table.item(0, 1).background().color()
+        )
+        if rows_n > 2:
+            assert not _shaded(window.grid_table.item(2, 1))
     window._set_view_mode("list")
     app.processEvents()
     assert window.scroll.isVisible() and not window.grid_table.isVisible()

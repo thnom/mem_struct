@@ -245,6 +245,47 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     # initial state asserted below.
     window._toggle_inspector(False)
     app.processEvents()
+    # File menu can open the project JSON for editing (hot-reloads on
+    # save) and create boilerplate if none exists.
+    from PySide6.QtWidgets import QMessageBox as _MB
+
+    import mem_struct.ui.main_window as _mw2
+
+    file_texts = " | ".join(
+        a.text() for a in window.findChildren(type(window.act_show_hex))
+    )
+    assert "Open Project JSON" in file_texts
+    assert "New Project JSON" in file_texts
+    # Point the app at a not-yet-existing project file in tmp_path.
+    missing = tmp_path / "fresh" / "project.json"
+    orig_default = _mw2.DEFAULT_PROJECT
+    _mw2.DEFAULT_PROJECT = missing
+    opened = []
+    orig_open = _mw2.QDesktopServices.openUrl
+    _mw2.QDesktopServices.openUrl = staticmethod(
+        lambda url: opened.append(url.toLocalFile()) or True
+    )
+    orig_question = _MB.question
+    _MB.question = staticmethod(lambda *a, **kw: _MB.StandardButton.Yes)
+    try:
+        assert not missing.exists()
+        assert window.ensure_project_json() is True
+        assert missing.exists()
+        created = json.loads(missing.read_text())
+        assert created["mem_base"] == "0x80000000"
+        assert "dump_path" in created and "groups" in created
+        # Open now just launches the (stubbed) editor on that path.
+        window.open_project_json()
+        app.processEvents()
+        assert opened == [str(missing)]
+        # Existing file: ensure is a no-op and does not clobber edits.
+        missing.write_text('{"mem_base": "0x80001000", "groups": []}')
+        assert window.ensure_project_json() is True
+        assert json.loads(missing.read_text())["mem_base"] == "0x80001000"
+    finally:
+        _mw2.QDesktopServices.openUrl = orig_open
+        _MB.question = orig_question
+        _mw2.DEFAULT_PROJECT = orig_default
     # Zero top padding on the main layout frees vertical space.
     assert window.centralWidget().layout().contentsMargins().top() == 0
     # Left pane: Memory Groups + inspector stacked in one vertical

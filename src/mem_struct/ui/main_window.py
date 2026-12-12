@@ -5,12 +5,13 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QBrush,
     QColor,
+    QDesktopServices,
     QFont,
     QIcon,
     QKeySequence,
@@ -263,6 +264,14 @@ class MemStructFormApp(QMainWindow):
             return a
 
         file_menu = bar.addMenu("File")
+        act(
+            file_menu,
+            "Open Project JSON\u2026",
+            self.open_project_json,
+            shortcut=QKeySequence.StandardKey.Open,
+        )
+        act(file_menu, "New Project JSON", self.new_project_json)
+        file_menu.addSeparator()
         act(file_menu, "Load Structs JSON\u2026", self.load_structs_json)
         act(file_menu, "Load C Header\u2026", self.load_c_header)
         act(file_menu, "Load Project JSON\u2026", self.load_project_json)
@@ -1666,6 +1675,97 @@ class MemStructFormApp(QMainWindow):
             f"Loaded {len(self.project.structs_map)} structs from {Path(path_str).name}"
         )
         self._render_all(rebuild_table=True)
+
+    def _project_boilerplate(self) -> str:
+        """Template for a fresh project.json: the shipped example if
+        present (kept in sync with the schema), else a minimal config."""
+        example = DATA_DIR / "project.example.json"
+        if example.exists():
+            return example.read_text()
+        cfg = {
+            "mem_base": "0x80000000",
+            "dump_path": "/absolute/path/to/your/mem1_dump.raw",
+            "groups": [
+                {
+                    "category": "Player Arrays",
+                    "title": "Array<Player>[53] @ 0x8047B7A4",
+                    "struct": "Player",
+                    "base_addr": "0x8047B7A4",
+                    "count": 53,
+                    "stride": "0x54",
+                }
+            ],
+            "formats": {},
+        }
+        return json.dumps(cfg, indent=2) + "\n"
+
+    def ensure_project_json(self) -> bool:
+        """Create data/project.json from boilerplate if it doesn't exist.
+
+        Returns True if the file exists afterwards. Asks first when
+        creating; never overwrites an existing file. The new file is
+        picked up by the hot-reload watcher (re-armed here, since the
+        watcher only watches files that existed at setup).
+        """
+        path = Path(DEFAULT_PROJECT)
+        if path.exists():
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Create project.json?",
+            f"No project config at:\n{path}\n\n"
+            "Create one from the boilerplate template? You can point "
+            "dump_path at your dump and edit groups/formats from there.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self._project_boilerplate())
+        self._refresh_watched_files()
+        self.status_label.setText(f"Created project.json: {path.name}")
+        return True
+
+    def open_project_json(self) -> None:
+        """Open data/project.json in the default editor.
+
+        Saving it in the editor hot-reloads the app (the file is
+        watched), so edits apply without restarting. Creates the
+        boilerplate first if none exists yet.
+        """
+        if not self.ensure_project_json():
+            return
+        path = Path(DEFAULT_PROJECT)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(
+                self,
+                "Could not open editor",
+                f"No application is associated with .json files, or "
+                f"opening failed for:\n{path}",
+            )
+            return
+        self._refresh_watched_files()
+        self.status_label.setText(f"Editing {path.name} (hot-reloads on save)")
+
+    def new_project_json(self) -> None:
+        """Create a fresh project.json, then open it for editing."""
+        path = Path(DEFAULT_PROJECT)
+        if path.exists():
+            answer = QMessageBox.question(
+                self,
+                "project.json exists",
+                f"{path} already exists.\n\n"
+                "Overwrite it with the boilerplate template?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.open_project_json()
+                return
+            path.write_text(self._project_boilerplate())
+            self._refresh_watched_files()
+            self._schedule_reload()
+            self.status_label.setText(f"Reset project.json: {path.name}")
+            return
+        self.ensure_project_json()
+        self.open_project_json()
 
     def load_project_json(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(

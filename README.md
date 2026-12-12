@@ -31,8 +31,12 @@ Defaults are loaded from `data/`:
 Editing `project.json`, `Player.h`, or the watched dump hot-reloads
 (debounced 250 ms, selection preserved).
 
-There is no top toolbar either: the Load actions (Structs JSON, C
-Header, Project JSON, Reload Defaults, RAM Dump under **File**),
+There is no top toolbar either: **File → Open Project JSON…**
+opens `data/project.json` in your default editor (saving hot-reloads
+the app; if the file doesn't exist yet you're offered boilerplate
+from `data/project.example.json` — File → New Project JSON does the
+same on demand), plus the Load actions (Structs JSON, C Header,
+Load Project JSON, Reload Defaults, RAM Dump under **File**),
 Raw Gaps / Hex View, pane toggles, the collapsible
 **Datasheet** (under **View** — hiding it gives the form the full
 column height) and the inspector **Big-/Little-Endian** choice

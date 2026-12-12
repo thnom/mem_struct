@@ -217,3 +217,39 @@ def test_byte_cell_selection_is_yellow_not_blue(app: QApplication) -> None:
     assert SELECT_BG in pane._cells[1].styleSheet()
     assert SELECT_BG not in pane._cells[0].styleSheet()
     pane.close()
+
+
+def test_two_bytes_sit_adjacent_not_stretched(app: QApplication) -> None:
+    """Short ranges pack left: no huge gap between the byte cells."""
+    pane = make_pane()
+    pane.resize(420, 400)
+    pane.show()
+    pane.set_data("u16", 0x80000010, bytes.fromhex("1805"))
+    app.processEvents()
+    assert len(pane._cells) == 2
+    left1 = pane._cells[1].geometry().left()
+    right0 = pane._cells[0].geometry().right()
+    # Adjacent: cell 1 starts one spacing after cell 0 ends, well
+    # inside the pane instead of being pushed to the pane's right edge.
+    assert left1 - right0 == 3  # 2px spacing + 1 inclusive px
+    assert left1 < pane.width() // 2
+    pane.close()
+
+
+def test_long_range_wraps_compactly_left_aligned(app: QApplication) -> None:
+    """Longer ranges wrap to the next row, still packed left."""
+    pane = make_pane()
+    pane.resize(200, 400)
+    pane.show()
+    pane.set_data("gap", 0x80000010, TWELVE)
+    app.processEvents()
+    rows = {}
+    for i, cell in enumerate(pane._cells):
+        rows.setdefault(cell.geometry().top(), []).append(i)
+    assert len(rows) > 1
+    for idxs in rows.values():
+        lefts = [pane._cells[i].geometry().left() for i in idxs]
+        # strictly increasing, first cell hugs the left margin
+        assert lefts == sorted(lefts) and len(set(lefts)) == len(lefts)
+        assert pane._cells[idxs[0]].geometry().left() < 20
+    pane.close()

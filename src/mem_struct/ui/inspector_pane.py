@@ -26,13 +26,15 @@ from mem_struct.ui.theme import SELECT_STYLESHEET, apply_selection_palette, mono
 CELL_W = 28  # px per byte cell ("18", "05", …) plus 2px grid spacing
 CELL_H = 24
 MIN_COLUMNS = 2
+CELL_SPACING = 2
 MONOSPACE = "font-family: Menlo, Consolas, monospace; font-size: 11px;"
 
 
 class InspectorPane(QGroupBox):
     """Docked pane over a byte range (field, raw gap, any bytes).
 
-    Each byte is a clickable cell in a compact grid: click selects one
+    Each byte is a clickable cell in a compact left-aligned grid that
+    packs cells adjacently (never stretched apart): click selects one
     byte, shift-click extends the selection to a range. The compact
     conversions table below shows every standard type in two
     side-by-side key/value columns (down the left pair, then the
@@ -127,23 +129,34 @@ class InspectorPane(QGroupBox):
     def _build_byte_grid(self) -> QWidget:
         self._grid = QGridLayout()
         self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(2)
+        self._grid.setSpacing(CELL_SPACING)
+        # Left-aligned, fixed-size cells: columns must not stretch to
+        # fill the pane (that left a huge gap between e.g. two bytes),
+        # and a trailing stretch row/column absorbs the slack instead.
+        self._grid.setColumnStretch(0, 0)
+        self._grid.setRowStretch(0, 0)
         box = QWidget()
         box.setLayout(self._grid)
-        return box
+        top = QVBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(box)
+        top.addStretch(1)  # slack stays below the byte rows, not between cells
+        wrap = QWidget()
+        wrap.setLayout(top)
+        return wrap
 
     def _fit_columns(self) -> int:
         """How many byte cells fit on one row at the pane's current width."""
         margins = self.layout().contentsMargins()
         available = self.width() - margins.left() - margins.right()
-        return max(MIN_COLUMNS, available // (CELL_W + 2))
+        return max(MIN_COLUMNS, available // (CELL_W + CELL_SPACING))
 
     def required_width(self) -> int:
         """Pane width that keeps the current bytes on a single row."""
         margins = self.layout().contentsMargins()
         cells = max(1, len(self._data))
         # +slack covers the splitter handle / rounding when Qt allocates sizes
-        return margins.left() + margins.right() + cells * (CELL_W + 2) + 6
+        return margins.left() + margins.right() + cells * (CELL_W + CELL_SPACING) + 6
 
     def _build_selection_label(self) -> QLabel:
         self.selection_lbl = QLabel()
@@ -218,10 +231,21 @@ class InspectorPane(QGroupBox):
             cell.clicked.connect(
                 lambda _checked=False, idx=i: self._on_cell_clicked(idx)
             )
-            self._grid.addWidget(cell, i // self._columns, i % self._columns)
+            # AlignLeft keeps the cell hugging its grid slot so no
+            # extra space opens between adjacent byte buttons.
+            self._grid.addWidget(
+                cell,
+                i // self._columns,
+                i % self._columns,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+            )
             self._cells.append(cell)
         if not self._data:
             self._grid.addWidget(QLabel("(no bytes)"), 0, 0)
+        self._grid.setColumnStretch(self._columns, 1)
+        self._grid.setRowStretch(
+            (len(self._data) - 1) // self._columns + 1 if self._data else 1, 1
+        )
 
     def refresh_grid(self) -> None:
         """Rebuild the byte grid at the pane's current width, keeping selection."""

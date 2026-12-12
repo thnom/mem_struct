@@ -2,7 +2,7 @@
 
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,7 +28,7 @@ MONOSPACE = "font-family: monospace; font-size: 11px;"
 
 
 class InspectorPane(QGroupBox):
-    """Right-hand pane over a byte range (field, raw gap, any bytes).
+    """Docked pane over a byte range (field, raw gap, any bytes).
 
     Each byte is a clickable cell in a compact grid: click selects one
     byte, shift-click extends the selection to a range. The compact
@@ -36,6 +36,10 @@ class InspectorPane(QGroupBox):
     interpretations (BE and LE combined per row) for exactly the
     selected bytes, so selecting ``05`` shows just the 1-byte types.
     """
+
+    # Emitted by the ✕ button only (not by external setVisible calls), so
+    # the owner can sync its collapse toggle without a feedback loop.
+    closed = Signal()
 
     def __init__(
         self,
@@ -125,6 +129,7 @@ class InspectorPane(QGroupBox):
         hide = QPushButton("✕")
         hide.setToolTip("Hide inspector pane")
         hide.clicked.connect(self.hide)
+        hide.clicked.connect(self.closed.emit)
         row.addWidget(hide)
         return row
 

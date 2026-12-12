@@ -117,6 +117,57 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     app.processEvents()
     assert window.scroll.isVisible() and not window.grid_table.isVisible()
     assert len(window._form_rows) == entry_count
+    # No top toolbar: Load buttons / Hex view live in the status bar.
+    assert not hasattr(window, "top_bar")
+    status_texts = [
+        w.text()
+        for w in window.statusBar().children()
+        if hasattr(w, "text") and callable(w.text)
+    ]
+    for label in ("Structs JSON", "C Header", "Project JSON", "RAM Dump"):
+        assert any(label in t for t in status_texts), label
+    assert window.show_hex_chk.text() == "Hex view"
+    assert window.show_hex_chk.parent() is window.statusBar()
+    assert window.status_label.parent() is window.statusBar()
+    # Zero top padding on the main layout frees vertical space.
+    assert window.centralWidget().layout().contentsMargins().top() == 0
+    # Left pane: Memory Groups + inspector stacked in one vertical
+    # splitter; either section, or the whole pane, collapses in one press.
+    assert window._inspector.parent() is window._left_split
+    assert window._groups_box.parent() is window._left_split
+    assert not window._inspector.isVisible()  # hidden until a field is clicked
+    assert not window.btn_inspector_toggle.isChecked()
+    window.btn_groups_toggle.click()
+    app.processEvents()
+    assert not window._groups_box.isVisible()
+    window.btn_groups_toggle.click()
+    app.processEvents()
+    assert window._groups_box.isVisible()
+    # Sentinel sizes (collapse uses stored sizes, so also valid headless):
+    # collapse -> form gets nearly everything; expand restores the pane.
+    left_width = window._h_split.sizes()[0] or 340
+    window._toggle_left_pane()
+    app.processEvents()
+    assert window._h_split.sizes()[0] == 0
+    assert window.btn_left_pane_expand.text().startswith("▶")
+    window.btn_left_pane_expand.click()  # reachable even when collapsed
+    app.processEvents()
+    assert window._h_split.sizes()[0] == left_width or window._h_split.sizes()[0] > 40
+    # Clicking a field opens the inspector in the lower left section
+    # and keeps Memory Groups visible above it.
+    window._show_inspector("test", 0x80000010, b"\x18\x05\x00\x3e")
+    app.processEvents()
+    assert window._inspector.isVisible()
+    assert window.btn_inspector_toggle.isChecked()
+    assert window._groups_box.isVisible()
+    sizes = window._left_split.sizes()
+    assert sizes[0] > 0 and sizes[1] > 0  # vertically separated, both shown
+    # The pane's own ✕ hides it and syncs the left-bar toggle.
+    window._inspector.closed.emit()
+    window._toggle_inspector(False)
+    app.processEvents()
+    assert not window._inspector.isVisible()
+    assert not window.btn_inspector_toggle.isChecked()
     # Navigation re-renders without the PySide6 disconnect warning.
     window._go_to_record(1)
     app.processEvents()

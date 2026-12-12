@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -118,9 +117,11 @@ class MemStructFormApp(QMainWindow):
 
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
+        self._left_collapsed: bool = False
         self._load_defaults()
 
         self._build_ui()
+        self._apply_left_split_sizes()
         self._populate_sidebar()
         self._select_group(0, record_idx=0)
         self._setup_hot_reload()
@@ -204,47 +205,71 @@ class MemStructFormApp(QMainWindow):
         root.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setCentralWidget(root)
         main_layout = QVBoxLayout(root)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
         app_font = self.font()
         app_font.setPointSize(11)
         self.setFont(app_font)
-        main_layout.addLayout(self._build_top_bar())
         h_split, v_split = self._build_splits()
         main_layout.addWidget(h_split, stretch=1)
         form_outer = self._build_form_panel(v_split)
         self._build_nav_bar(form_outer)
         self._build_datasheet_panel(v_split)
+        self._build_status_bar()
 
-    def _build_top_bar(self) -> QHBoxLayout:
-        # Top file / dump bar
-        top_bar = QHBoxLayout()
-        btn_structs = QPushButton("Load Structs JSON...")
-        btn_structs.clicked.connect(self.load_structs_json)
-        btn_c_header = QPushButton("Load C Header...")
-        btn_c_header.clicked.connect(self.load_c_header)
-        btn_cfg = QPushButton("Load Project JSON...")
-        btn_cfg.clicked.connect(self.load_project_json)
-        btn_reload = QPushButton("Reload Defaults")
-        btn_reload.clicked.connect(self._hot_reload)
-        btn_dump = QPushButton("Load RAM Dump...")
-        btn_dump.clicked.connect(self.load_dump_file)
+    def _build_status_bar(self) -> None:
+        """Dock Load controls, mem-base, and view toggles in the bottom status bar."""
+        bar = self.statusBar()
+        bar.setStyleSheet("QStatusBar { padding: 1px 4px; }")
 
+        # Expand/collapse lives here so it stays reachable even when the
+        # left pane is collapsed to a sliver (its own ◀ button is clipped).
+        self.btn_left_pane_expand = QPushButton("▶ Groups")
+        self.btn_left_pane_expand.setFixedHeight(22)
+        self.btn_left_pane_expand.setToolTip("Expand left pane (Groups + Inspector)")
+        self.btn_left_pane_expand.clicked.connect(self._toggle_left_pane)
+        bar.addWidget(self.btn_left_pane_expand)
+
+        def load_btn(label: str, handler) -> QPushButton:
+            btn = QPushButton(label)
+            btn.setFixedHeight(22)
+            btn.clicked.connect(handler)
+            bar.addWidget(btn)
+            return btn
+
+        load_btn("Structs JSON", self.load_structs_json)
+        load_btn("C Header", self.load_c_header)
+        load_btn("Project JSON", self.load_project_json)
+        load_btn("Reload Defaults", self._hot_reload)
+        load_btn("RAM Dump", self.load_dump_file)
+
+        bar.addWidget(QLabel("Mem Base:"))
         self.mem_base_edit = QLineEdit(f"0x{self.project.mem_base:08x}")
         self.mem_base_edit.setFixedWidth(105)
-        btn_apply_base = QPushButton("Set Mem Base")
-        btn_apply_base.clicked.connect(self.apply_mem_base)
+        self.mem_base_edit.setFixedHeight(22)
+        bar.addWidget(self.mem_base_edit)
+        btn_apply = QPushButton("Set")
+        btn_apply.setFixedHeight(22)
+        btn_apply.setToolTip("Apply memory base address")
+        btn_apply.clicked.connect(self.apply_mem_base)
+        bar.addWidget(btn_apply)
 
-        self.show_raw_chk = QCheckBox("Show Unset/Raw Gaps")
+        self.show_raw_chk = QCheckBox("Raw gaps")
         self.show_raw_chk.setChecked(True)
+        self.show_raw_chk.setToolTip("Show unset/raw gaps")
         self.show_raw_chk.stateChanged.connect(
             lambda _state: self._render_all(rebuild_table=True)
         )
+        bar.addWidget(self.show_raw_chk)
 
         self.show_hex_chk = QCheckBox("Hex view")
         self.show_hex_chk.setChecked(False)
         self.show_hex_chk.setToolTip(
-            "Pretty values (dereferenced strings, feet/inches…) by default; tick to show raw field bytes instead"
+            "Pretty values (dereferenced strings, feet/inches...) by default; "
+            "tick to show raw field bytes instead"
         )
         self.show_hex_chk.stateChanged.connect(lambda _state: self._render_form_only())
+        bar.addWidget(self.show_hex_chk)
 
         self.status_label = QLabel(
             f"{Path(self.project.dump_source).name} ({len(self.project.image.data)} bytes)"
@@ -256,62 +281,143 @@ class MemStructFormApp(QMainWindow):
         self.status_label.setToolTip(
             f"{self.project.dump_source}\nEditing project.json / Player.h reloads automatically"
         )
-
-        top_bar.addWidget(btn_structs)
-        top_bar.addWidget(btn_c_header)
-        top_bar.addWidget(btn_cfg)
-        top_bar.addWidget(btn_reload)
-        top_bar.addWidget(btn_dump)
-        top_bar.addWidget(QLabel("Mem Base:"))
-        top_bar.addWidget(self.mem_base_edit)
-        top_bar.addWidget(btn_apply_base)
-        top_bar.addWidget(self.show_raw_chk)
-        top_bar.addWidget(self.show_hex_chk)
-        top_bar.addWidget(self.status_label, stretch=1)
-        return top_bar
+        bar.addWidget(self.status_label, stretch=1)
 
     def _build_splits(self) -> Tuple[QSplitter, QSplitter]:
-        # Horizontal split: Left Sidebar | Right (Access Form + Datasheet)
+        """Horizontal: left pane | form+datasheet.
+
+        The left pane is one vertical splitter holding Memory Groups on
+        top and the byte inspector below it, sharing the pane width.
+        Either section collapses via its group-box check via a small
+        toggle in the left-pane header.
+        """
         h_split = QSplitter(Qt.Orientation.Horizontal)
-        h_split.setChildrenCollapsible(False)
+        self._h_split = h_split
+        h_split.setObjectName("hSplitter")
+        # Collapsible so the left pane can shrink to 0 (its minimum size
+        # would otherwise floor it at ~210px); the status-bar ▶ Groups
+        # button is the always-reachable way back.
+        h_split.setChildrenCollapsible(True)
         h_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
-        # Left Sidebar: Grouped Address Tree
-        sidebar_box = QGroupBox("Memory Groups")
-        sidebar_layout = QVBoxLayout(sidebar_box)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(2)
+
+        left_bar = QHBoxLayout()
+        left_bar.setContentsMargins(4, 1, 4, 0)
+        self.btn_left_pane_toggle = QPushButton("◀")
+        self.btn_left_pane_toggle.setFixedSize(22, 22)
+        self.btn_left_pane_toggle.setToolTip("Collapse left pane")
+        self.btn_left_pane_toggle.clicked.connect(self._toggle_left_pane)
+        left_bar.addWidget(self.btn_left_pane_toggle)
+        left_bar.addWidget(QLabel("Groups + Inspector"))
+        left_bar.addStretch()
+        self.btn_groups_toggle = QPushButton("▾")
+        self.btn_groups_toggle.setCheckable(True)
+        self.btn_groups_toggle.setChecked(True)
+        self.btn_groups_toggle.setFixedSize(22, 22)
+        self.btn_groups_toggle.setToolTip("Show Memory Groups below")
+        self.btn_groups_toggle.clicked.connect(self._toggle_groups)
+        left_bar.addWidget(self.btn_groups_toggle)
+        self.btn_inspector_toggle = QPushButton("▾")
+        self.btn_inspector_toggle.setCheckable(True)
+        self.btn_inspector_toggle.setChecked(False)
+        self.btn_inspector_toggle.setText("▸")
+        self.btn_inspector_toggle.setFixedSize(22, 22)
+        self.btn_inspector_toggle.setToolTip("Show inspector below")
+        self.btn_inspector_toggle.clicked.connect(self._toggle_inspector)
+        left_bar.addWidget(self.btn_inspector_toggle)
+        left_layout.addLayout(left_bar)
+
+        self._left_split = QSplitter(Qt.Orientation.Vertical)
+        self._left_split.setChildrenCollapsible(True)
+        self._left_split.setHandleWidth(4)
+
+        self._groups_box = QGroupBox("Memory Groups")
+        groups_layout = QVBoxLayout(self._groups_box)
+        groups_layout.setContentsMargins(4, 4, 4, 4)
+        groups_layout.setSpacing(2)
         self.sidebar_tree = QTreeWidget()
+        self.sidebar_tree.setObjectName("sidebarTree")
         self.sidebar_tree.setHeaderHidden(True)
         self.sidebar_tree.itemClicked.connect(self._on_sidebar_item_clicked)
-        sidebar_layout.addWidget(self.sidebar_tree)
-        h_split.addWidget(sidebar_box)
+        groups_layout.addWidget(self.sidebar_tree)
+        self._left_split.addWidget(self._groups_box)
 
-        # Right vertical split: Top Access Form | Bottom Datasheet Table
+        self._inspector = InspectorPane(self.project.image)
+        self._inspector.setObjectName("inspectorPane")
+        self._inspector.hide()
+        self._inspector.closed.connect(self._on_inspector_closed)
+        self._left_split.addWidget(self._inspector)
+        self._left_split.setSizes([420, 0])
+        left_layout.addWidget(self._left_split, stretch=1)
+        h_split.addWidget(left)
+
         v_split = QSplitter(Qt.Orientation.Vertical)
+        v_split.setObjectName("vSplitter")
         v_split.setChildrenCollapsible(False)
         v_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         h_split.addWidget(v_split)
-
-        # Right-hand inspector pane: hidden until a field/raw row is
-        # clicked, then shown alongside the form (resizable splitter).
-        self._inspector = InspectorPane(self.project.image)
-        self._inspector.hide()
-        h_split.addWidget(self._inspector)
-        h_split.setSizes([270, 1100, 0])
+        h_split.setSizes([340, 1040])
         return h_split, v_split
 
-    def _build_form_panel(self, v_split: QSplitter) -> QVBoxLayout:
-        # --- Access-style Form Panel ---
-        form_container = QWidget()
-        form_outer = QVBoxLayout(form_container)
-        form_outer.setContentsMargins(0, 0, 0, 0)
+    def _toggle_left_pane(self) -> None:
+        """Collapse/expand the whole left pane (single button press).
 
-        header_card = QFrame()
-        header_card.setFrameShape(QFrame.Shape.StyledPanel)
+        Works from either the left-bar ◀/▶ button or the status-bar
+        "▶ Groups" button (the latter stays reachable when collapsed
+        to 0, when the left-bar button itself is clipped away).
+        """
+        h_split = self._h_split
+        if h_split.count() < 2:
+            return
+        sizes = h_split.sizes()
+        collapsed = sizes[0] <= 40
+        if collapsed:
+            h_split.setSizes([getattr(self, "_left_pane_width", 340), sizes[1]])
+            self.btn_left_pane_toggle.setText("◀")
+            self.btn_left_pane_toggle.setToolTip("Collapse left pane")
+            self.btn_left_pane_expand.setText("◀ Groups")
+            self.btn_left_pane_expand.setToolTip("Collapse left pane")
+        else:
+            self._left_pane_width = sizes[0]
+            h_split.setSizes([0, sum(sizes)])
+            self.btn_left_pane_toggle.setText("▶")
+            self.btn_left_pane_toggle.setToolTip("Expand left pane")
+            self.btn_left_pane_expand.setText("▶ Groups")
+            self.btn_left_pane_expand.setToolTip("Expand left pane")
+        self._left_collapsed = not collapsed
+
+    def _toggle_groups(self, checked: bool = True) -> None:
+        self._groups_box.setVisible(checked)
+        self.btn_groups_toggle.setText("▾" if checked else "▸")
+
+    def _toggle_inspector(self, checked: bool = True) -> None:
+        self._inspector.setVisible(checked)
+        self.btn_inspector_toggle.setText("▾" if checked else "▸")
+        if checked:
+            self._apply_left_split_sizes()
+
+    def _on_inspector_closed(self) -> None:
+        """Sync the left-bar toggle when the pane's own ✕ button hides it."""
+        self.btn_inspector_toggle.setChecked(False)
+        self.btn_inspector_toggle.setText("▸")
+        self._apply_left_split_sizes()
+
+    def _build_form_header(self) -> QWidget:
+        """Collapsible record header: one dense row + hidden detail rows."""
+        header_card = QWidget()
         header_layout = QVBoxLayout(header_card)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(0)
 
         # Collapsed by default: the always-visible row carries only the
         # compact essentials; the chevron expands the detail rows.
         header_bar = QHBoxLayout()
+        header_bar.setContentsMargins(0, 0, 0, 0)
+        header_bar.setSpacing(4)
         self.btn_header_toggle = QPushButton("▸")
         self.btn_header_toggle.setToolTip("Show record bytes and selection details")
         self.btn_header_toggle.setFixedSize(24, 24)
@@ -319,7 +425,7 @@ class MemStructFormApp(QMainWindow):
         header_bar.addWidget(self.btn_header_toggle)
 
         self.form_title_lbl = QLabel("Form View")
-        self.form_title_lbl.setStyleSheet("font-size: 15px; font-weight: bold;")
+        self.form_title_lbl.setStyleSheet("font-size: 13px; font-weight: bold;")
         header_bar.addWidget(self.form_title_lbl)
         self.form_addr_lbl = QLabel("0x00000000")
         self.form_addr_lbl.setStyleSheet("font-family: monospace; color: #58a6ff;")
@@ -364,8 +470,15 @@ class MemStructFormApp(QMainWindow):
         )
         header_layout.addWidget(self.field_hex_focus_lbl)
         self._set_header_expanded(False)
+        return header_card
 
-        form_outer.addWidget(header_card)
+    def _build_form_panel(self, v_split: QSplitter) -> QVBoxLayout:
+        # --- Access-style Form Panel ---
+        form_container = QWidget()
+        form_outer = QVBoxLayout(form_container)
+        form_outer.setContentsMargins(0, 0, 0, 0)
+        form_outer.setSpacing(2)
+        form_outer.addWidget(self._build_form_header())
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -881,45 +994,55 @@ class MemStructFormApp(QMainWindow):
     # -- byte inspector ----------------------------------------------------
 
     def _show_inspector(self, title: str, addr: int, data: bytes) -> None:
-        """Show/retarget the right-hand inspector pane over `data`.
+        """Show/retarget the byte inspector in the left pane's lower half.
 
-        The pane lives in the horizontal splitter, so the form and
-        datasheet stay visible and resizable while exploring raw bytes.
+        The inspector shares the left pane with Memory Groups, separated
+        vertically; showing it rebalances the left vertical splitter
+        without resizing the whole left pane.
         """
         assert self._inspector is not None
-        if self._inspector.isHidden():
-            self._inspector.show_data(title, addr, data)
-            self._widen_inspector()
-        else:
-            self._inspector.set_data(title, addr, data)
-            if self._inspector.required_width() > self._inspector.width():
-                self._widen_inspector()
+        was_hidden = self._inspector.isHidden()
+        if was_hidden:
+            if self._left_collapsed:
+                self._toggle_left_pane()
+            self._inspector.show()
+            self.btn_inspector_toggle.setChecked(True)
+            self.btn_inspector_toggle.setText("▾")
+        self._inspector.set_data(title, addr, data)
+        if was_hidden:
+            # Now that the pane holds data, widen enough for one byte row.
+            self._widen_left_for_inspector()
+            self._apply_left_split_sizes()
+
+    def _apply_left_split_sizes(self) -> None:
+        """Keep both left sections usable: groups get the top share."""
+        if not hasattr(self, "_left_split"):
+            return
+        total = self._left_split.size().height() or 700
+        insp_on = self._inspector is not None and not self._inspector.isHidden()
+        groups_on = self._groups_box.isVisible()
+        if groups_on and insp_on:
+            self._left_split.setSizes([int(total * 0.45), int(total * 0.55)])
+        elif insp_on:
+            self._left_split.setSizes([0, total])
+        elif groups_on:
+            self._left_split.setSizes([total, 0])
+        self._inspector.refresh_grid() if self._inspector else None
+
+    def _widen_left_for_inspector(self) -> None:
+        """Widen the left pane (capped) so the byte row stays on one row."""
+        if self._inspector is None:
+            return
+        needed = min(self._inspector.required_width(), 560)
+        sizes = self._h_split.sizes()
+        if len(sizes) >= 2 and sizes[0] < needed:
+            self._h_split.setSizes([needed, sum(sizes) - needed])
+            self._inspector.refresh_grid()
 
     def _widen_inspector(self) -> None:
-        """Size the inspector pane so its bytes sit on one row."""
-        h_split = self._inspector.parent() if self._inspector else None
-        if isinstance(h_split, QSplitter) and h_split.count() >= 3:
-            widths = h_split.sizes()
-            total = sum(widths) or self.width()
-            inspector_w = max(300, self._inspector.required_width())
-            inspector_w = min(inspector_w, max(300, total - widths[0] - 200))
-            widths[2] = inspector_w
-            shrink = max(0, sum(widths) - total)
-            if widths[1] > shrink:
-                widths[1] -= shrink
-            h_split.setSizes(widths)
-            # Qt may allocate a few px less than requested (splitter
-            # handle); if that still wraps, take the difference from
-            # the form pane and lay out once more.
-            if self._inspector.required_width() > self._inspector.width():
-                widths = h_split.sizes()
-                deficit = self._inspector.required_width() - self._inspector.width()
-                if widths[1] > deficit:
-                    widths[1] -= deficit
-                    widths[2] += deficit
-                    h_split.setSizes(widths)
-            # The grid was laid out at the pane's previous width; rebuild
-            # it now so the bytes reflow onto one row.
+        """Kept for compatibility: see _widen_left_for_inspector."""
+        self._widen_left_for_inspector()
+        if self._inspector is not None:
             self._inspector.refresh_grid()
 
     def _selected_bytes_for(self, kind: str, payload: Any) -> Tuple[str, int, bytes]:

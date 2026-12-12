@@ -23,7 +23,11 @@ commit history. For how to use/build the app, see `README.md`.
   `data/project.json` / `data/project.example.json`.
 - **Real dumps stay outside the repo.** `data/project.json` (absolute
   `dump_path`), `*.raw`/`*.bin`/`*.dmp` are gitignored; only
-  `data/demo.raw` (synthetic, 4 KiB) is tracked. Never commit a dump
+  `data/demo.raw` (synthetic, 4 KiB) is tracked. The one exception to
+  the no-binaries flavour is `docs/screenshot.png`, regenerated only
+  manually via `make screenshot` (`tools/screenshot.py`, offscreen,
+  synthetic temp project — never the real dump/config) whenever the
+  UI changes enough to warrant it; not part of `make check`/CI. Never commit a dump
   or anything personal — including author identity (repo-local git
   config only: `thnom <thnom@users.noreply.github.com>`).
 - **Menus live in the native (macOS) menu bar, not in a toolbar or the

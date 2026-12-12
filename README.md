@@ -17,6 +17,8 @@ where the struct comes from a Ghidra export and the dump is a snapshot
 of RAM. The bundled example is the `Player` struct from an NFL 2K3
 dump.
 
+![mem_struct showing a Player record, the byte inspector, and the synced datasheet](docs/screenshot.png)
+
 ## Requirements
 
 - Python ≥ 3.9
@@ -234,6 +236,7 @@ make format     # auto-fix lint/format
 make test
 make build      # check, then uv build (wheel + sdist into dist/)
 make run        # run the app
+make screenshot # manual: regenerate docs/screenshot.png (synthetic data)
 ```
 
 Or directly: `uv run ruff check src tests`, `uv run pytest`.
@@ -260,5 +263,7 @@ src/mem_struct/
     main_window.py  main window (menus, panes, form, datasheet)
 tests/              pytest suite (UI tests run headless/offscreen)
 data/               Player.h, project.example.json, demo.raw
+docs/               screenshot.png (README image; regenerate with make screenshot)
+tools/              screenshot.py (manual offscreen README shot; synthetic data)
 ghidra_scripts/     ImportCHeaderReplace.java (Ghidra import script)
 ```

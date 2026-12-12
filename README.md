@@ -139,10 +139,18 @@ inside the program's archive — so `Player` can end up at both
 `mem1_midgame.raw/mem1_midgame.raw.h/Player` (just parsed), with no
 conflict prompt because the paths differ. The parsed one is a
 separate type: locations typed with the old one keep it until you
-re-apply. To merge: in the Data Type Manager, drag the parsed
-`Player` onto your existing `Player` (or right-click → *Merge* /
-copy it over it and accept *replace existing* when asked), verify
-the size above, then delete the `<filename>.h` category. Renaming
+re-apply. To merge, don't rely on dragging one type onto another in the
+Data Type Manager — drag-and-drop there is unreliable (older
+versions silently rename the dropped type `Player.conflict`
+instead of replacing, regardless of the conflict-handler setting).
+Instead: with the parsed `Player` selected, use the manager's
+*Copy* (Ctrl+C), select your existing `Player`, and *Paste*
+(Ctrl+V) — when asked about the conflict choose *Replace existing*.
+That needs the manager's conflict handler set to replace (toolbar
+*Options*/gear → Data Type Conflict Handler → *Replace Existing
+Data Type*); with it on *Rename*, pastes land as `Player.conflict`
+again. Verify the size above after pasting, re-apply the type to
+its addresses if needed, then delete the `<filename>.h` category. Renaming
 the source file just renames the category it creates, so don't
 expect a re-parse to overwrite in place.
 

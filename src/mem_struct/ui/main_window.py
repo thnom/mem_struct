@@ -151,6 +151,7 @@ class MemStructFormApp(QMainWindow):
         # (The header file is never written for a preview.)
         self._trial_structs: Optional[Dict[str, Any]] = None
         self._struct_editor: Optional[StructEditorDialog] = None
+        self._struct_editor_hidden: bool = False  # parked, preview kept
 
         self.project: Project
         self._inspector: Optional[InspectorPane] = None
@@ -709,6 +710,41 @@ class MemStructFormApp(QMainWindow):
         )
         self.btn_edit_struct.clicked.connect(self.edit_struct_definition)
         header_bar.addWidget(self.btn_edit_struct)
+        # Testing switch for the struct editor: parked while hidden, so
+        # the user can inspect the trial record free of the dialog and
+        # turn testing off (revert) or commit from here. Shown only
+        # while a preview is parked (see _sync_struct_testing_chrome).
+        self.testing_bar = QWidget()
+        testing_bar_layout = QHBoxLayout(self.testing_bar)
+        testing_bar_layout.setContentsMargins(0, 0, 0, 0)
+        self.testing_chk = QCheckBox("Testing")
+        self.testing_chk.setToolTip(
+            "Struct testing preview is active. Untick to revert to the "
+            "saved struct — or use Commit/Discard to the right."
+        )
+        self.testing_chk.toggled.connect(self._on_main_testing_toggled)
+        testing_bar_layout.addWidget(self.testing_chk)
+        self.btn_commit_testing = QPushButton("Commit")
+        self.btn_commit_testing.setToolTip(
+            "Validate and write the tested struct to the C header"
+        )
+        self.btn_commit_testing.clicked.connect(self._commit_struct_testing)
+        testing_bar_layout.addWidget(self.btn_commit_testing)
+        self.btn_discard_testing = QPushButton("Discard")
+        self.btn_discard_testing.setToolTip(
+            "Drop the tested struct and revert the view (same as unticking)"
+        )
+        self.btn_discard_testing.clicked.connect(self._discard_struct_testing)
+        testing_bar_layout.addWidget(self.btn_discard_testing)
+        self.btn_edit_struct_again = QPushButton("Edit Struct…")
+        self.btn_edit_struct_again.setToolTip(
+            "Bring the parked Struct Editor back to keep editing the trial"
+        )
+        self.btn_edit_struct_again.clicked.connect(self._reshow_struct_editor)
+        testing_bar_layout.addWidget(self.btn_edit_struct_again)
+        testing_bar_layout.addStretch()
+        self.testing_bar.hide()
+        header_layout.addWidget(self.testing_bar)
         header_layout.addLayout(header_bar)
 
         self.record_raw_lbl = selectable(QLabel("Record Bytes: "))
@@ -1549,7 +1585,11 @@ class MemStructFormApp(QMainWindow):
         dialog.testing_chk.toggled.connect(
             lambda on: self._sync_struct_testing_chrome(dialog, on)
         )
+        # Park, don't close, while testing: hiding the editor keeps the
+        # preview live and surfaces the main-window Testing switch.
+        dialog.parked.connect(lambda: self._park_struct_editor(dialog))
         self._struct_editor = dialog
+        self._struct_editor_hidden = False
 
     def _apply_struct_preview(self, trial: Dict[str, Any]) -> None:
         if self._trial_structs is None:
@@ -1558,8 +1598,8 @@ class MemStructFormApp(QMainWindow):
         self._form_signature = None
         self._render_all(rebuild_table=True)
         self.status_label.setText(
-            "Testing struct preview — unsaved; untick Testing or Cancel to revert, "
-            "Save to write the header"
+            "Testing struct preview — unsaved; hide the editor to inspect it "
+            "here, untick Testing/Discard to revert, Commit/Save to write"
         )
 
     def _revert_struct_preview(self) -> None:
@@ -1572,19 +1612,103 @@ class MemStructFormApp(QMainWindow):
         self._sync_struct_testing_chrome_text()
         self.status_label.setText("Struct testing preview reverted")
 
+    def _park_struct_editor(self, dialog: StructEditorDialog) -> None:
+        """Hide (not close) the editor while testing; preview stays live."""
+        if not dialog.testing:
+            return
+        self._struct_editor_hidden = True
+        dialog.hide()
+        self._sync_struct_testing_chrome(dialog, True)
+
+    def _reshow_struct_editor(self) -> None:
+        dialog = self._struct_editor
+        if dialog is None:
+            self.edit_struct_definition()
+            return
+        self._struct_editor_hidden = False
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        self._sync_struct_testing_chrome(dialog, dialog.testing)
+
+    def _on_main_testing_toggled(self, on: bool) -> None:
+        if on:
+            return  # main switch is display/commit-oriented; editor owns on
+        dialog = self._struct_editor
+        if dialog is not None and dialog.testing:
+            dialog.set_testing(False)  # -> preview_cleared -> revert
+        else:
+            self._revert_struct_preview()
+
+    def _commit_struct_testing(self) -> None:
+        """Validate the parked trial and write it (main-window Commit)."""
+        dialog = self._struct_editor
+        if dialog is None or not dialog.testing:
+            return
+        st = dialog.validated_collect()
+        if st is None:
+            self._reshow_struct_editor()
+            return
+        if self._struct_editor is dialog:
+            self._struct_editor = None
+        self._struct_editor_hidden = False
+        self._trial_structs = None
+        if hasattr(self, "testing_bar"):
+            self.testing_bar.hide()
+        # _saving_header() suppresses the hot-reload our own write causes.
+        self._saving_struct_header = True
+        try:
+            self.project.structs_map = dialog.commit_validated(st)
+        except OSError as exc:
+            self.status_label.setText(f"Commit failed: {exc}")
+            return
+        finally:
+            self._saving_struct_header = False
+        self._form_signature = None
+        self._render_all(rebuild_table=True)
+        self._sync_struct_testing_chrome_text()
+        self.status_label.setText(
+            f"Saved struct {dialog._struct_name} to "
+            f"{Path(self._header_path).name} (.bak kept)"
+        )
+        dialog.preview_committed = True
+        dialog._emit_closed_once()
+        dialog.close()
+
+    def _discard_struct_testing(self) -> None:
+        dialog = self._struct_editor
+        if dialog is not None and dialog.testing:
+            dialog.set_testing(False)  # -> preview_cleared -> revert
+        else:
+            self._revert_struct_preview()
+
     def _sync_struct_testing_chrome(self, dialog: Any, on: bool) -> None:
         # form_title_lbl is re-set by every _render_form_only(); the
         # TESTING suffix is (re)applied there via _testing_struct_active.
+        parked = on and self._struct_editor_hidden
+        if hasattr(self, "testing_bar"):
+            self.testing_bar.setVisible(parked)
+            if parked:
+                self.testing_chk.blockSignals(True)
+                self.testing_chk.setChecked(True)
+                self.testing_chk.blockSignals(False)
         if hasattr(self, "btn_edit_struct"):
             self.btn_edit_struct.setText("Testing\u2026" if on else "Edit Struct")
             self.btn_edit_struct.setToolTip(
                 "Struct editor is in Testing mode \u2014 previewing unsaved changes. "
-                "Untick Testing (or Cancel) in the editor to revert, Save to commit."
+                "Hide the editor to inspect the trial record here; "
+                "untick Testing (or Cancel) to revert, Save to commit."
                 if on
                 else "Define/rename/retype this struct's fields (writes the C header)"
             )
 
     def _sync_struct_testing_chrome_text(self) -> None:
+        if hasattr(self, "testing_bar"):
+            self.testing_bar.hide()
+        if hasattr(self, "testing_chk"):
+            self.testing_chk.blockSignals(True)
+            self.testing_chk.setChecked(False)
+            self.testing_chk.blockSignals(False)
         if hasattr(self, "btn_edit_struct"):
             self.btn_edit_struct.setText("Edit Struct")
             self.btn_edit_struct.setToolTip(
@@ -1592,6 +1716,7 @@ class MemStructFormApp(QMainWindow):
             )
 
     def _on_struct_editor_closed(self, dialog: StructEditorDialog) -> None:
+        self._struct_editor_hidden = False
         if self._struct_editor is dialog:
             self._struct_editor = None
         if dialog.preview_committed and dialog.accepted_structs is not None:
@@ -1620,9 +1745,13 @@ class MemStructFormApp(QMainWindow):
         dialog's ``closed`` signal is the single cleanup point (commit
         on Save, revert otherwise) regardless of how it ends. Returns
         the dialog (already shown) or None if one is already open / no
-        struct is loaded.
+        struct is loaded. Re-invoking while a testing preview is parked
+        re-shows the same editor instead of opening a second one.
         """
         if self._struct_editor is not None:
+            if self._struct_editor_hidden and self._struct_editor.testing:
+                self._reshow_struct_editor()
+                return self._struct_editor
             QMessageBox.information(
                 self,
                 "Struct editor open",

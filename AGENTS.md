@@ -74,8 +74,12 @@ commit history. For how to use/build the app, see `README.md`.
   The dialog is always modeless; its **Testing mode** previews a trial
   structs map live in the main window (`preview_changed`/`preview_cleared`
   signals; committed map stashed in `_trial_structs`, form title shows
-  "TESTING (unsaved)", hot-reload + re-open blocked while active) without
+  "TESTING (unsaved)", hot-reload blocked while active) without
   touching the header — untick/Cancel/close reverts, Save commits.
+  Hiding the dialog while testing **parks** it (`parked` signal): the
+  preview stays live, a Testing switch + Commit/Discard appears in the
+  main-window header, and re-invoking Edit Struct re-shows the same
+  editor instead of opening a second one.
 
 ## Conventions
 

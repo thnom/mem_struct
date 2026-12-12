@@ -64,6 +64,7 @@ class StructEditorDialog(QDialog):
     preview_changed = Signal(dict)
     preview_cleared = Signal()
     closed = Signal()
+    parked = Signal()  # hidden while testing; main window keeps preview
 
     def __init__(
         self,
@@ -376,7 +377,8 @@ class StructEditorDialog(QDialog):
         fields.sort(key=lambda f: int(f["offset"]) if int(f["offset"]) >= 0 else 0)
         return fields
 
-    def save_and_accept(self) -> None:
+    def validated_collect(self) -> Optional[Dict[str, Any]]:
+        """One validated trial struct, or None (errors shown in dialog)."""
         fields = self.collect_fields()
         st = {
             "name": self._struct_name,
@@ -389,22 +391,34 @@ class StructEditorDialog(QDialog):
             errors.append(
                 f"Struct size 0x{st['size']:x} is smaller than its last field (ends 0x{end:x})"
             )
+        self.error_lbl.setText("\n".join(errors))
         if errors:
-            self.error_lbl.setText("\n".join(errors))
-            return
+            return None
         # Keep the header's declared size at least the record stride so
         # trailing raw gaps survive the round-trip.
         st["size"] = max(st["size"], end, self._stride or 0)
+        return st
+
+    def commit_validated(self, st: Dict[str, Any]) -> Dict[str, Any]:
+        """Write an already-validated struct to the header; return the map."""
         if self._header_path is None:
-            self.error_lbl.setText("No C header path known — cannot save.")
+            raise OSError("No C header path known — cannot save.")
+        committed = copy_structs_map(self._structs_map)
+        committed[self._struct_name] = st
+        save_structs_map(committed, self._header_path)
+        self._structs_map = committed
+        self.accepted_structs = committed
+        return committed
+
+    def save_and_accept(self) -> None:
+        st = self.validated_collect()
+        if st is None:
             return
-        self._structs_map[self._struct_name] = st
         try:
-            save_structs_map(self._structs_map, self._header_path)
+            self.commit_validated(st)
         except OSError as exc:
             self.error_lbl.setText(f"Could not write header: {exc}")
             return
-        self.accepted_structs = self._structs_map
         self.accept()
 
     # -- dialog lifecycle --------------------------------------------------
@@ -429,8 +443,15 @@ class StructEditorDialog(QDialog):
         super().reject()
         self._emit_closed_once()
 
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if self._testing and not self._closed_emitted:
+            self.parked.emit()
+
     def closeEvent(self, event) -> None:
         # Closing the modeless dialog without Save/Cancel reverts too.
+        # Hiding (parked while testing) is not closing: the main window
+        # keeps the preview live and reverts only on untick/Discard.
         if self._testing:
             self._testing = False
             self.preview_cleared.emit()

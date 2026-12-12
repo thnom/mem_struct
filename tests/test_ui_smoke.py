@@ -595,6 +595,104 @@ def test_struct_testing_save_commits_and_keeps_preview(
     window.close()
 
 
+def _parked_testing_dialog(window):
+    """Open the editor, tick Testing, add a field, then hide (park) it."""
+    window.edit_struct_definition()
+    dialog = window._struct_editor
+    dialog.set_testing(True)
+    dialog.add_field("parked_field", 0x1C, "u8")
+    dialog.hide()
+    return dialog
+
+
+def test_struct_testing_parked_editor_switch_in_main_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Hiding the editor while testing parks it; main switch reverts/commits."""
+
+    window, header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+    before = header.read_text()
+
+    dialog = _parked_testing_dialog(window)
+    app.processEvents()
+    # Parked: editor hidden (not closed), preview live, main switch shown.
+    assert not dialog.isVisible()
+    assert window._struct_editor is dialog and window._trial_structs is not None
+    assert "Parked field" in col_names(window)
+    assert header.read_text() == before
+    assert window.testing_bar.isVisible() and window.testing_chk.isChecked()
+
+    # Re-opening re-shows the same editor (no second dialog, no prompt).
+    window.edit_struct_definition()
+    app.processEvents()
+    assert window._struct_editor is dialog and dialog.isVisible()
+    assert not window.testing_bar.isVisible()
+
+    # Park again, then untick the main-window switch -> revert.
+    dialog.hide()
+    app.processEvents()
+    assert window.testing_bar.isVisible()
+    window.testing_chk.setChecked(False)
+    app.processEvents()
+    assert window._trial_structs is None
+    assert "Parked field" not in col_names(window)
+    assert header.read_text() == before
+    # Editor still parked/open but no longer testing; close normally.
+    dialog.close()
+    app.processEvents()
+    window.close()
+
+
+def test_struct_testing_parked_commit_from_main_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Main-window Commit validates + writes the parked trial header."""
+    from mem_struct.cheader import parse_c_header
+
+    window, header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+
+    _parked_testing_dialog(window)
+    app.processEvents()
+    assert "Parked field" in col_names(window)
+
+    window.btn_commit_testing.click()
+    app.processEvents()
+    assert window._trial_structs is None and window._struct_editor is None
+    parsed = parse_c_header(header.read_text())
+    names = {f["name"] for f in parsed[0]["fields"]}
+    assert "parked_field" in names and "weight" in names
+    assert "Parked field" in col_names(window)
+    assert not window.testing_bar.isVisible()
+    assert "TESTING" not in window.form_title_lbl.text()
+    window.close()
+
+
+def test_struct_testing_parked_discard_from_main_window(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Main-window Discard reverts the parked preview, header untouched."""
+    window, header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+    before = header.read_text()
+
+    _parked_testing_dialog(window)
+    app.processEvents()
+    assert "Parked field" in col_names(window)
+
+    window.btn_discard_testing.click()
+    app.processEvents()
+    assert window._trial_structs is None
+    assert "Parked field" not in col_names(window)
+    assert header.read_text() == before
+    assert not window.testing_bar.isVisible()
+    window.close()
+
+
 def test_add_field_inserts_in_place_and_scrolls(
     app: QApplication, tmp_path: Path
 ) -> None:

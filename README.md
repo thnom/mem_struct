@@ -203,9 +203,12 @@ in `project.json` formats.
 
 Ticking **Testing mode** in the editor previews the trial layout
 live in the main window (form + datasheet, records fully navigable)
-without writing anything: untick it — or Cancel/close — and the
-view reverts to the saved struct. **Save** is the only way the
-header (and Ghidra's view of it) changes.
+without writing anything. Hide the editor (its ✕/minimise, keeping
+Testing on) to inspect the trial record on its own: the main window
+gains a **Testing** switch with **Commit**/**Discard** — untick (or
+Discard/Cancel/close) and the view reverts to the saved struct;
+Commit (or Save in the editor) is the only way the header — and
+Ghidra's view of it — changes.
 
 ### Byte inspector
 

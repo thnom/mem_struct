@@ -1,6 +1,6 @@
 # mem_struct
 
-A desktop editor/viewer for binary memory dumps, presented as typed records.
+A desktop viewer for binary memory dumps, presented as typed records.
 
 You point it at a raw dump file (for example a GameCube RAM dump) and
 at a C struct describing one record. The program lays the dump out as
@@ -170,7 +170,7 @@ Everything else is in the native menu bar at the top of the screen
 - **File** — Open/New Project JSON (opens `data/project.json` in your
   editor; boilerplate is created if missing), Load Structs JSON…,
   Load C Header…, Export C Header (for Ghidra)…, Load Project JSON…,
-  Reload Defaults, Load RAM Dump…, Save Dump, Undo Edit, Revert Dump.
+  Reload Defaults, Load RAM Dump….
 - **View** — Raw Gaps (show/hide `[RAW]` rows; also the “Raw gaps” checkbox in the record header), Hex View (raw field
   bytes instead of pretty values), pane/datasheet toggles, and the
   inspector byte order: Big-/Little-Endian.
@@ -192,25 +192,6 @@ ones the selection is too short for are greyed out as `N/A`.
 Pointer values are dereferenced against the dump where possible.
 Right-click a pointer field → **Inspect target…** opens the bytes it
 points at. Close the pane with its ✕ button.
-
-### Editing values
-
-Double-click a field (or right-click → **Edit value…**) to change it.
-The dialog is prefilled in the field's displayed units — a
-`base_value` field shows the decoded number, hex fields show `0x…`,
-floats show a decimal — and input is range-checked against the field
-type (e.g. `300` won't fit a `u8`). `[RAW]` gaps edit as hex bytes
-and must keep their exact length. Pointer fields edit as addresses
-(`NULL`/`0` clears one), except fields configured to dereference to a
-string (`fmt`/`deref` in `project.json`): those live in a string
-table elsewhere in the dump and stay read-only.
-
-Edits apply to the in-memory dump only. The window title and
-**File → Save Dump** (⌘S) show `*` while unsaved; saving writes the
-dump file atomically and keeps the previous version as `<dump>.bak`.
-**File → Undo Edit** (⌘Z) undoes one edit at a time; **Revert Dump**
-discards all changes, and an external change to the dump file on disk
-asks before discarding your unsaved edits.
 
 ### Copying
 
@@ -238,7 +219,6 @@ src/mem_struct/
   app.py            entry point
   cheader.py        Ghidra C header parser
   dump.py           dump image, pointer dereferencing, record TSV
-  editing.py        parsing edited values, atomic save with .bak backup
   formatting.py     field formatting rules (fmt/ref/deref/base_value/also)
   labels.py         label humanising, pointer-name detection
   project.py        project.json loading

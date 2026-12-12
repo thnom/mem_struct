@@ -21,26 +21,8 @@ class MemoryImage:
     """A raw dump plus its base address; knows how to read strings."""
 
     def __init__(self, data: bytes, mem_base: int) -> None:
-        # Mutable copy so records can be edited in place (see write_bytes).
-        self.data = bytearray(data)
+        self.data = data
         self.mem_base = mem_base
-        self.dirty = False  # edited since load/last save (editing.save_image)
-
-    def write_bytes(self, addr: int, payload: bytes) -> bytes:
-        """Write ``payload`` at virtual ``addr``; return the previous bytes.
-
-        Raises ValueError if the range falls outside the dump.
-        """
-        offset = addr - self.mem_base
-        if offset < 0 or offset + len(payload) > len(self.data):
-            raise ValueError(
-                f"Write of {len(payload)} bytes at 0x{addr:08x} is outside the dump"
-            )
-        old = bytes(self.data[offset : offset + len(payload)])
-        self.data[offset : offset + len(payload)] = payload
-        if old != bytes(payload):
-            self.dirty = True
-        return old
 
     def __len__(self) -> int:
         return len(self.data)

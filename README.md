@@ -211,7 +211,10 @@ Testing on) to inspect the trial record on its own: the main window
 gains a **Testing** switch with **Commit**/**Discard** — untick (or
 Discard/Cancel/close) and the view reverts to the saved struct;
 Commit (or Save in the editor) is the only way the header — and
-Ghidra's view of it — changes.
+Ghidra's view of it — changes. Widening a field (or dragging one
+onto a neighbour) auto-pushes the following fields forward so they
+never overlap — e.g. a field at 0x4 made 4 bytes wide moves the
+next field from 0x5 to 0x8.
 
 ### Byte inspector
 

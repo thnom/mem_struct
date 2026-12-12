@@ -17,7 +17,7 @@ the preview instantly. Only Save commits (writes the header).
 from copy import deepcopy
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from mem_struct.structedit import (
     _TYPE_LABELS,
+    cascade_past,
     copy_structs_map,
     find_gap_at,
     save_structs_map,
@@ -80,6 +81,12 @@ class StructEditorDialog(QDialog):
         self._testing = False
         self._closed_emitted = False
         self.preview_committed = False
+        # Offset edits commit on editingFinished (not per keystroke);
+        # defer the cascade a tick so the editor's own commit lands
+        # first (it emits itemChanged before being fully applied).
+        self._cascade_timer = QTimer(self)
+        self._cascade_timer.setSingleShot(True)
+        self._cascade_timer.timeout.connect(self._run_pending_cascade)
         self._structs_map = copy_structs_map(structs_map)
         self._struct_name = struct_name
         self._stride = stride
@@ -119,7 +126,8 @@ class StructEditorDialog(QDialog):
             lambda *_a: self._sync_remove_button()
         )
         # Live testing preview: any cell edit re-emits the trial struct.
-        self.table.itemChanged.connect(lambda _i: self._emit_preview())
+        # Offset edits cascade forward past overlaps, same as widening.
+        self.table.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self.table, stretch=1)
 
         testing_row = QHBoxLayout()
@@ -282,6 +290,113 @@ class StructEditorDialog(QDialog):
         item = self.table.item(row, 3)
         if item is not None:
             item.setText(str(BE_TYPES.get(ftype, (1, ""))[0]))
+        # A wider type may now swallow the next field(s): push them on.
+        self._cascade_past_offset_row(row)
+
+    def _pending_cascade_name(self) -> str:
+        return getattr(self, "_pending_cascade", "")
+
+    def _on_item_changed(self, item: QTableWidgetItem) -> None:
+        """Offset/name edits: schedule a cascade, then preview."""
+        if item.column() == 0:  # offset cell
+            # The edited field may have moved in offset order, so find
+            # it by the row's name, not by row number. Defer one tick:
+            # a delegate editor commits its text via itemChanged while
+            # still editing, so collect_fields() can lag a beat.
+            name_item = self.table.item(item.row(), 1)
+            self._pending_cascade = name_item.text().strip() if name_item else ""
+            self._cascade_timer.stop()
+            self._cascade_timer.start(0)
+        self._emit_preview()
+
+    def _run_pending_cascade(self) -> None:
+        name = self._pending_cascade_name()
+        if name:
+            self._cascade_past_field(name)
+            self._pending_cascade = ""
+            self._emit_preview()
+
+    def _cascade_past_offset_row(self, row: int) -> None:
+        """Cascade after the field currently in table ``row`` (type edits)."""
+        if row < 0 or row >= self.table.rowCount():
+            return
+        name_item = self.table.item(row, 1)
+        self._cascade_past_field(name_item.text().strip() if name_item else "")
+
+    def _cascade_past_field(self, edited_name: str) -> None:
+        """Push fields after ``edited_name`` forward past any overlap.
+
+        Works on the collected fields (offset-sorted): if the edited
+        field widened/moved into a following field, that field (and
+        any chain behind it) shifts to start right after it. Changed
+        offsets are patched into their name-matched table cells (safe
+        from inside the type combo's own signal; order never changes
+        for a widen-only cascade -- for a moved field the table is
+        rebuilt offset-sorted with the edited row re-selected).
+        """
+        st = {"name": self._struct_name, "fields": self.collect_fields()}
+        fields = st["fields"]
+        edited_idx = next(
+            (i for i, f in enumerate(fields) if f["name"] == edited_name), None
+        )
+        if edited_idx is None:
+            return
+        try:
+            int(fields[edited_idx]["offset"])
+        except (TypeError, ValueError):
+            return
+        changed = cascade_past(st, edited_idx)
+        if not changed:
+            return
+        # Names are identifiers (validated on save), so name is a key.
+        new_offsets = {f["name"]: f["offset"] for f in changed}
+        order_changed = (
+            any(f["name"] in new_offsets for f in fields[edited_idx + 1 :])
+            and [f["name"] for f in fields] != self._table_names()
+        )
+        self.table.blockSignals(True)
+        try:
+            if order_changed:
+                self._rebuild_table(fields, select_name=edited_name)
+            else:
+                for r in range(self.table.rowCount()):
+                    name_item = self.table.item(r, 1)
+                    if name_item is None:
+                        continue
+                    new_off = new_offsets.get(name_item.text().strip())
+                    if new_off is not None:
+                        item = self.table.item(r, 0)
+                        if item is not None:
+                            item.setText(f"0x{int(new_off):x}")
+        finally:
+            self.table.blockSignals(False)
+        self._sync_remove_button()
+
+    def _table_names(self) -> list:
+        names = []
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 1)
+            names.append(item.text().strip() if item else "")
+        return names
+
+    def _rebuild_table(self, fields: list, select_name: str = "") -> None:
+        """Replace rows with offset-sorted ``fields``; re-select by name."""
+        current = self.table.currentRow()
+        self.table.blockSignals(True)
+        try:
+            while self.table.rowCount() > 0:
+                self.table.removeRow(0)
+            for f in fields:
+                self._append_row(f)
+        finally:
+            self.table.blockSignals(False)
+        target = next(
+            (r for r, name in enumerate(self._table_names()) if name == select_name),
+            current,
+        )
+        if 0 <= target < self.table.rowCount():
+            self.table.selectRow(target)
+            self.table.setCurrentCell(target, 1)
 
     def _row_of_combo(self, combo: QComboBox) -> int:
         for row in range(self.table.rowCount()):

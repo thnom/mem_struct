@@ -693,6 +693,59 @@ def test_struct_testing_parked_discard_from_main_window(
     window.close()
 
 
+def test_struct_editor_widening_field_cascades_following_fields(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """a@0x4 widened u8->u32 pushes b@0x5 to 0x8 (and offset edits cascade)."""
+    from mem_struct.ui.struct_editor import StructEditorDialog
+
+    header = tmp_path / "Player.h"
+    header.write_text("struct Player {\n    pointer college;\n    byte weight;\n};\n")
+    dialog = StructEditorDialog(
+        None,
+        {
+            "Player": {
+                "name": "Player",
+                "size": 0x54,
+                "fields": [
+                    {"name": "college", "offset": 0, "type": "ptr"},
+                    {"name": "a", "offset": 0x4, "type": "u8"},
+                    {"name": "b", "offset": 0x5, "type": "u8"},
+                    {"name": "c", "offset": 0x6, "type": "u8"},
+                ],
+            }
+        },
+        "Player",
+        stride=0x54,
+        header_path=header,
+    )
+    dialog.show()
+    app.processEvents()
+
+    def offsets():
+        return {f["name"]: f["offset"] for f in dialog.collect_fields()}
+
+    assert offsets() == {"college": 0, "a": 0x4, "b": 0x5, "c": 0x6}
+    # Widen a (row 1) to u32: b must move to 0x8, c cascades to 0x9.
+    dialog.table.cellWidget(1, 2).setCurrentText("u32")
+    app.processEvents()
+    assert offsets() == {"college": 0, "a": 0x4, "b": 0x8, "c": 0x9}
+    assert dialog.table.item(2, 0).text() == "0x8"
+    assert dialog.table.item(3, 0).text() == "0x9"
+    assert dialog.validated_collect() is not None  # no overlap errors
+
+    # Narrowing back does NOT pull fields back (forward-only cascade).
+    dialog.table.cellWidget(1, 2).setCurrentText("u8")
+    app.processEvents()
+    assert offsets()["b"] == 0x8
+
+    # Manual offset edit into a neighbour also cascades forward.
+    dialog.table.item(2, 0).setText("0x4")  # b onto a -> pushed to 0x5
+    app.processEvents()
+    assert offsets()["b"] == 0x5
+    dialog.close()
+
+
 def test_edit_struct_button_refocuses_open_editor(
     app: QApplication, tmp_path: Path
 ) -> None:

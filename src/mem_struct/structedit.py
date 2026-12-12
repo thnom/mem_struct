@@ -103,6 +103,48 @@ def find_gap_at(
     return None
 
 
+def cascade_past(st: Dict[str, Any], start_index: int) -> List[Dict[str, Any]]:
+    """Fields from ``start_index`` onward, offsets nudged past overlaps.
+
+    After a field is widened (or its offset moved), the edited field
+    and every later field (in offset order) that would now overlap
+    its predecessor is pushed forward to start right after it -- so
+    ``a@0x4`` widened to 4 bytes moves ``b@0x5`` to ``0x8``, and
+    moving ``b`` back onto ``a@0x4`` pushes ``b`` to ``0x5`` -- cascading
+    through any chain. Fields with unknown types/bad offsets are left
+    untouched (validation reports those). Mutates ``st["fields"]``
+    (sorted by offset first) and returns the fields whose offsets
+    actually changed. Only ever moves fields forward -- never into a
+    gap before its own offset.
+    """
+    fields = sorted(st.get("fields", []), key=lambda f: _safe_offset(f))
+    st["fields"] = fields
+    changed: List[Dict[str, Any]] = []
+    cursor_end = 0
+    for i, f in enumerate(fields):
+        try:
+            off = int(f.get("offset", 0))
+            size = BE_TYPES[f.get("type", "")][0]
+        except (TypeError, ValueError, KeyError):
+            continue
+        # The edited field itself (which may now sort earlier than
+        # ``start_index`` if it was moved backward) and everything
+        # after it get pushed past their predecessors.
+        if i >= start_index and off < cursor_end:
+            f["offset"] = cursor_end
+            off = cursor_end
+            changed.append(f)
+        cursor_end = max(cursor_end, off + size)
+    return changed
+
+
+def _safe_offset(f: Dict[str, Any]) -> int:
+    try:
+        return int(f.get("offset", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def sort_fields(st: Dict[str, Any]) -> None:
     st["fields"] = sorted(st.get("fields", []), key=lambda f: int(f["offset"]))
 

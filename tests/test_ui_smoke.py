@@ -472,7 +472,6 @@ def test_add_field_inserts_in_place_and_scrolls(
     app: QApplication, tmp_path: Path
 ) -> None:
     """A field added in a mid-struct gap lands between its neighbours."""
-    import mem_struct.ui.main_window as mw
     from mem_struct.ui.struct_editor import StructEditorDialog
 
     header = tmp_path / "Player.h"

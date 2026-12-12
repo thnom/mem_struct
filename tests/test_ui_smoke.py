@@ -393,3 +393,33 @@ def test_all_selections_are_yellow(app: QApplication, tmp_path: Path) -> None:
     assert SELECT_BG in pane._cells[0].styleSheet()
     assert "#1f3a5f" not in pane._cells[0].styleSheet()
     window.close()
+
+
+def test_raw_gaps_toggle_visible_and_synced(app: QApplication, tmp_path: Path) -> None:
+    """Header 'Raw gaps' checkbox + View menu item are one control."""
+    import mem_struct.ui.main_window as mw
+
+    seed_project(tmp_path)
+    original = mw.DEFAULT_PROJECT
+    mw.DEFAULT_PROJECT = tmp_path / "project.json"
+    try:
+        window = mw.MemStructFormApp()
+    finally:
+        mw.DEFAULT_PROJECT = original
+    raw_count = lambda: sum(  # noqa: E731
+        1 for kind, _p in window._form_entries if kind == "raw"
+    )
+    assert window.show_raw_chk.isChecked()
+    assert window.act_show_raw.isChecked()
+    assert raw_count() > 0  # unknown/unset ranges show by default
+    # Turning the visible checkbox off hides gaps and unchecks the menu.
+    window.show_raw_chk.setChecked(False)
+    app.processEvents()
+    assert not window.act_show_raw.isChecked()
+    assert raw_count() == 0
+    # The menu item drives the checkbox too.
+    window.act_show_raw.trigger()
+    app.processEvents()
+    assert window.show_raw_chk.isChecked()
+    assert raw_count() > 0
+    window.close()

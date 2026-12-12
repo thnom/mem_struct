@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -294,7 +295,7 @@ class MemStructFormApp(QMainWindow):
         self.act_show_raw = act(
             view_menu,
             "Raw Gaps",
-            lambda _c=False: self._render_all(rebuild_table=True),
+            lambda _checked=False: self._set_show_raw(self.act_show_raw.isChecked()),
             checkable=True,
             checked=True,
         )
@@ -376,6 +377,23 @@ class MemStructFormApp(QMainWindow):
         action.blockSignals(True)
         action.setChecked(checked)
         action.blockSignals(False)
+
+    def _set_show_raw(self, show: bool) -> None:
+        """Show/hide unset (unknown) byte ranges, syncing menu + checkbox.
+
+        Single entry point for both controls so they can never drift:
+        whichever the user toggles, the other is updated (signals
+        blocked) and the form/datasheet re-render with/without gaps.
+        """
+        self.act_show_raw.blockSignals(True)
+        self.act_show_raw.setChecked(show)
+        self.act_show_raw.blockSignals(False)
+        if hasattr(self, "show_raw_chk"):
+            chk = self.show_raw_chk
+            chk.blockSignals(True)
+            chk.setChecked(show)
+            chk.blockSignals(False)
+        self._render_all(rebuild_table=True)
 
     def _build_status_bar(self) -> None:
         """Slim text-only status strip (no buttons/widgets)."""
@@ -613,6 +631,18 @@ class MemStructFormApp(QMainWindow):
         self.form_addr_lbl.setStyleSheet("font-family: monospace; color: #58a6ff;")
         header_bar.addWidget(self.form_addr_lbl)
         header_bar.addStretch()
+
+        # Visible Raw Gaps toggle: it also lives in View (Raw Gaps),
+        # but a menu-only checkable is easily lost; this keeps the
+        # unset/unknown byte ranges discoverable. Both stay in sync
+        # via _set_show_raw -- the gap rows share the signature below.
+        self.show_raw_chk = QCheckBox("Raw gaps")
+        self.show_raw_chk.setChecked(True)
+        self.show_raw_chk.setToolTip("Show unset/raw gaps (also in View menu)")
+        self.show_raw_chk.stateChanged.connect(
+            lambda _s: self._set_show_raw(self.show_raw_chk.isChecked())
+        )
+        header_bar.addWidget(self.show_raw_chk)
 
         # Icon-only List/Grid toggle (Football Manager-style grid is the
         # second icon). Tooltips spell out both modes.

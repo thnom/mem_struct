@@ -145,7 +145,7 @@ Everything else is in the native menu bar at the top of the screen
   editor; boilerplate is created if missing), Load Structs JSON…,
   Load C Header…, Load Project JSON…, Reload Defaults, Load RAM
   Dump….
-- **View** — Raw Gaps (show/hide `[RAW]` rows), Hex View (raw field
+- **View** — Raw Gaps (show/hide `[RAW]` rows; also the “Raw gaps” checkbox in the record header), Hex View (raw field
   bytes instead of pretty values), pane/datasheet toggles, and the
   inspector byte order: Big-/Little-Endian.
 - **Memory** — Set Mem Base….

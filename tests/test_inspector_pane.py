@@ -258,7 +258,9 @@ def test_long_range_wraps_compactly_left_aligned(app: QApplication) -> None:
 def test_partial_read_flagged_in_tooltip_and_note(app: QApplication) -> None:
     """00 08 40: partial values are italic with a tooltip; short hint shown."""
     pane = make_pane()
+    pane.show()  # isVisible() is False for never-shown widgets
     pane.set_data("gap", 0x80000010, bytes.fromhex("00084038"))
+    app.processEvents()
     pane._anchor = 0
     pane._shift_held = lambda: True  # type: ignore[method-assign]
     pane._on_cell_clicked(2)  # select 00 08 40

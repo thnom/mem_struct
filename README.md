@@ -91,76 +91,33 @@ Export structs from Ghidra (`struct Player { ... };`) and save them as
 a `.h` file, either as `data/Player.h` or loaded at runtime via
 **File → Load C Header…**.
 
-Going the other way — getting types *into* Ghidra so you can edit them
-there — **File → Export C Header (for Ghidra)…** writes the loaded
-structs back out as a C header (standard Ghidra type names, gaps as
-explicit `undefined` padding, offsets preserved). In Ghidra, import
-it with **File → Parse C Source…** (older versions: Data Type Manager
-toolbar → Import ▸ C Header), picking the file as the source file.
-Edit the struct in the Data Type Manager, then re-export from Ghidra
-(right-click the type → Copy as C, or export the header) over
-`data/Player.h`; mem_struct hot-reloads it.
+Working in Ghidra instead? Just edit the type there: double-click
+`Player` in the Data Type Manager (`mem1_midgame.raw` archive) and
+change fields directly. When you're done, right-click `Player` →
+**Export C Header…** and save it over `data/Player.h` — mem_struct
+hot-reloads it, no import back the other way needed. (Its
+**File → Export C Header (for Ghidra)…** does the reverse for
+seeding Ghidra from a hand-written header; see below.)
 
-For the Parse C Source dialog with this header (no `#include`s, only
-Ghidra's built-in `byte`/`pointer`/`undefined` types):
+If you do import a header via **File → Parse C Source…** (older
+versions: Data Type Manager → Import ▸ C Header): add the file under
+*Source files to parse*, leave *Parse Options* blank, choose
+*Parse to Program*, and make sure the *Parse Configuration* is a
+32-bit one — `pointer` must be 4 bytes (your program's
+`PowerPC:BE:32:Gekko_Broadway` language normally selects a matching
+config automatically; with a 64-bit config the struct comes out
+bigger than `0x54`). Sanity-check `Player` reports size `0x54` with
+`first_name` at `0x10`.
 
-- **Source files to parse:** add `data/Player.h` (or your exported
-  defaults file). Nothing else — no include directories needed.
-- **Parse Configuration:** this is a *C configuration*, not a
-  processor — pick one for a 32-bit target (e.g. a GameCube/PowerPC
-  or generic 32-bit config). The critical setting is **pointer
-  size = 4 bytes**: with the default 64-bit config, `pointer
-  college` becomes 8 bytes and every following field shifts (struct
-  comes out `0x58+` instead of `0x54`, and Ghidra inserts padding
-  for `short` alignment). If you see that, open the configuration's
-  *Configure…/Edit* (pencil) view and set its data-type sizes:
-  `pointer` 4, `int` 4, `long` 4 — `byte` 1 and `short` 2 are
-  already right. Your program is loaded in Ghidra with the GameCube
-  language/compiler (processor `PowerPC:BE:32:Gekko` / `Gekko_Broadway`
-  — “BE” is big-endian, as used by the dump), which usually selects
-  a matching config automatically. (64/32 under *Program
-  Architecture* when importing the dump/binary refers to that
-  processor language, not this Parse Configuration.)
-- **Parse Options** (extra `-I`/`-D` flags): leave blank — the
-  header includes nothing and defines nothing.
-- **Destination:** *Parse to Program* imports into the open
-  program's Data Type Manager (what you want for editing/applying);
-  *Parse to File (.gdt)* just writes a type archive you can import
-  elsewhere later.
-
-After parsing, check `Player` in the Data Type Manager reports size
-`0x54` with `first_name` at offset `0x10` before applying it
-anywhere.
-
-**Duplicated `Player`?** Ghidra puts parsed types in a *category
-named after the source file* (`mem1_midgame.raw.h`, `Player.h`, …)
-inside the program's archive — so `Player` can end up at both
-`mem1_midgame.raw/Player` (yours) and
-`mem1_midgame.raw/mem1_midgame.raw.h/Player` (just parsed), with no
-conflict prompt because the paths differ. The parsed one is a
-separate type: locations typed with the old one keep it until you
-re-apply. The tedious way is hand-merging the duplicate (copy/paste with the
-manager's conflict handler on *Replace Existing* — drag-and-drop
-there is unreliable, upstream issue #4634). Skip that: this repo
-ships `ghidra_scripts/ImportCHeaderReplace.java`, a Ghidra script
-that parses the header into the program and resolves each type
-onto the existing same-named one *in place* (no `<filename>.h`
-category, no duplicates). Add `ghidra_scripts/` to the Script
-Manager's script directories (gear → *Script Directories*), open
-your program, run *ImportCHeaderReplace* from the Script Manager,
-and pick the exported header — re-run it after every export to
-update types. Set `DEST_PREFIX` in the script (e.g.
-`/mem1_midgame.raw`) to land types in a category instead of root.
-Verify the size above afterwards. Renaming
-the source file just renames the category it creates, so don't
-expect a re-parse to overwrite in place.
-
-That nesting has one upside: parsing never touches anything else.
-Only types *named in the file* are created, and only a same-path
-`Player`/`PPlayer` can collide — pick *keep existing* there unless
-you deliberately want the parsed layout to win. Field types map to big-endian interpretations:
-`byte`/`undefined` → 1 byte, `short`, `int`, `long long`, `float`,
-`double`, and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
+Note Parse C Source categorises by filename, so it creates e.g.
+`mem1_midgame.raw.h/Player` alongside your existing `Player` with no
+conflict prompt — hand-merging the duplicate is tedious (and
+drag-and-drop there is unreliable), so prefer editing/exporting in
+Ghidra as above. `ghidra_scripts/ImportCHeaderReplace.java` is
+shipped for anyone who wants scripted replace-in-place imports
+instead. Field types map to big-endian interpretations: `byte`/
+`undefined` → 1 byte, `short`, `int`, `long long`, `float`, `double`,
+and `pointer` → 4-byte pointer (`ptr64` for 8-byte).
 
 ### Per-field formatting
 

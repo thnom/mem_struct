@@ -293,84 +293,115 @@ class StructEditorDialog(QDialog):
         # A wider type may now swallow the next field(s): push them on.
         self._cascade_past_offset_row(row)
 
-    def _pending_cascade_name(self) -> str:
-        return getattr(self, "_pending_cascade", "")
+    def _pending_cascade_row_value(self) -> int:
+        return getattr(self, "_pending_cascade_row", -1)
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         """Offset/name edits: schedule a cascade, then preview."""
         if item.column() == 0:  # offset cell
-            # The edited field may have moved in offset order, so find
-            # it by the row's name, not by row number. Defer one tick:
-            # a delegate editor commits its text via itemChanged while
-            # still editing, so collect_fields() can lag a beat.
-            name_item = self.table.item(item.row(), 1)
-            self._pending_cascade = name_item.text().strip() if name_item else ""
-            self._cascade_timer.stop()
+            # Track the row (not the name): freshly added gap fields
+            # have no name yet, and several can share "" -- name-based
+            # matching would conflate them. Defer one tick: a delegate
+            # editor commits its text via itemChanged while still
+            # editing, so collecting fields can lag a beat.
+            self._pending_cascade_row = item.row()
             self._cascade_timer.start(0)
         self._emit_preview()
 
     def _run_pending_cascade(self) -> None:
-        name = self._pending_cascade_name()
-        if name:
-            self._cascade_past_field(name)
-            self._pending_cascade = ""
+        row = self._pending_cascade_row_value()
+        if 0 <= row < self.table.rowCount():
+            self._cascade_past_row(row)
             self._emit_preview()
+        self._pending_cascade_row = -1
 
     def _cascade_past_offset_row(self, row: int) -> None:
         """Cascade after the field currently in table ``row`` (type edits)."""
-        if row < 0 or row >= self.table.rowCount():
-            return
-        name_item = self.table.item(row, 1)
-        self._cascade_past_field(name_item.text().strip() if name_item else "")
+        self._cascade_past_row(row)
 
     def _cascade_past_field(self, edited_name: str) -> None:
-        """Push fields after ``edited_name`` forward past any overlap.
+        """Back-compat wrapper: cascade the first row named ``edited_name``."""
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 1)
+            if item is not None and item.text().strip() == edited_name:
+                self._cascade_past_row(r)
+                return
 
-        Works on the collected fields (offset-sorted): if the edited
-        field widened/moved into a following field, that field (and
-        any chain behind it) shifts to start right after it. Changed
-        offsets are patched into their name-matched table cells (safe
-        from inside the type combo's own signal; order never changes
-        for a widen-only cascade -- for a moved field the table is
-        rebuilt offset-sorted with the edited row re-selected).
+    def _cascade_past_row(self, edited_row: int) -> None:
+        """Push fields after table ``edited_row`` forward past overlaps.
+
+        Identity is the table row, carried through the cascade on
+        each field dict as ``_row``, so duplicate/blank names (the
+        state of freshly added gap fields) can never smear one
+        field's new offset onto another. Changed offsets are patched
+        into their own row's cell in place (safe from inside the type
+        combo's own signal); if the cascade reordered fields, the
+        table is rebuilt offset-sorted with the edited row re-selected.
         """
-        st = {"name": self._struct_name, "fields": self.collect_fields()}
-        fields = st["fields"]
-        edited_idx = next(
-            (i for i, f in enumerate(fields) if f["name"] == edited_name), None
-        )
-        if edited_idx is None:
+        fields = self._fields_in_table_order()
+        if not (0 <= edited_row < len(fields)):
+            return
+        edited = next((f for f in fields if f["_row"] == edited_row), None)
+        if edited is None:
             return
         try:
-            int(fields[edited_idx]["offset"])
+            int(edited["offset"])
         except (TypeError, ValueError):
             return
+        st = {"name": self._struct_name, "fields": fields}
+        # cascade_past offset-sorts in place; find the edited field's
+        # index in that order (by identity, not name).
+        sorted_fields = sorted(
+            fields, key=lambda f: int(f["offset"]) if int(f["offset"]) >= 0 else 0
+        )
+        edited_idx = next(i for i, f in enumerate(sorted_fields) if f is edited)
         changed = cascade_past(st, edited_idx)
         if not changed:
             return
-        # Names are identifiers (validated on save), so name is a key.
-        new_offsets = {f["name"]: f["offset"] for f in changed}
-        order_changed = (
-            any(f["name"] in new_offsets for f in fields[edited_idx + 1 :])
-            and [f["name"] for f in fields] != self._table_names()
+        order_changed = [f["_row"] for f in st["fields"]] != list(
+            range(len(st["fields"]))
         )
         self.table.blockSignals(True)
         try:
             if order_changed:
-                self._rebuild_table(fields, select_name=edited_name)
+                clean = [
+                    {k: v for k, v in f.items() if k != "_row"} for f in st["fields"]
+                ]
+                self._rebuild_table(
+                    clean,
+                    select_row=edited_row,
+                    row_order=[f["_row"] for f in st["fields"]],
+                )
             else:
-                for r in range(self.table.rowCount()):
-                    name_item = self.table.item(r, 1)
-                    if name_item is None:
-                        continue
-                    new_off = new_offsets.get(name_item.text().strip())
-                    if new_off is not None:
-                        item = self.table.item(r, 0)
-                        if item is not None:
-                            item.setText(f"0x{int(new_off):x}")
+                for f in changed:
+                    item = self.table.item(f["_row"], 0)
+                    if item is not None:
+                        item.setText(f"0x{int(f['offset']):x}")
         finally:
             self.table.blockSignals(False)
         self._sync_remove_button()
+
+    def _fields_in_table_order(self) -> list:
+        """One field dict per table row, in row order, tagged ``_row``."""
+        fields = []
+        for row in range(self.table.rowCount()):
+            off_item = self.table.item(row, 0)
+            off_text = off_item.text() if off_item else "0"
+            name_item = self.table.item(row, 1)
+            combo = self.table.cellWidget(row, 2)
+            try:
+                offset = parse_int(off_text.strip() or "0")
+            except (TypeError, ValueError):
+                offset = -1  # validate_struct reports it
+            fields.append(
+                {
+                    "name": name_item.text().strip() if name_item else "",
+                    "offset": offset,
+                    "type": combo.currentText() if combo else "u8",
+                    "_row": row,
+                }
+            )
+        return fields
 
     def _table_names(self) -> list:
         names = []
@@ -379,8 +410,10 @@ class StructEditorDialog(QDialog):
             names.append(item.text().strip() if item else "")
         return names
 
-    def _rebuild_table(self, fields: list, select_name: str = "") -> None:
-        """Replace rows with offset-sorted ``fields``; re-select by name."""
+    def _rebuild_table(
+        self, fields: list, select_row: int = -1, row_order: list = None
+    ) -> None:
+        """Replace rows with offset-sorted ``fields``; re-select by row."""
         current = self.table.currentRow()
         self.table.blockSignals(True)
         try:
@@ -390,10 +423,10 @@ class StructEditorDialog(QDialog):
                 self._append_row(f)
         finally:
             self.table.blockSignals(False)
-        target = next(
-            (r for r, name in enumerate(self._table_names()) if name == select_name),
-            current,
-        )
+        if row_order and select_row >= 0 and select_row in row_order:
+            target = row_order.index(select_row)
+        else:
+            target = current
         if 0 <= target < self.table.rowCount():
             self.table.selectRow(target)
             self.table.setCurrentCell(target, 1)

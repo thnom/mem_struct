@@ -746,6 +746,45 @@ def test_struct_editor_widening_field_cascades_following_fields(
     dialog.close()
 
 
+def test_struct_editor_widening_unnamed_gap_fields_cascades_by_row(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """New gap fields are unnamed (both ''); widening the 0x4 one to i16
+    must move only its neighbour to 0x6 -- not smear 0x6 onto both."""
+    from mem_struct.ui.struct_editor import StructEditorDialog
+
+    dialog = StructEditorDialog(
+        None,
+        {
+            "Player": {
+                "name": "Player",
+                "size": 0x54,
+                "fields": [
+                    {"name": "college", "offset": 0, "type": "ptr"},
+                    {"name": "", "offset": 0x4, "type": "u8"},
+                    {"name": "", "offset": 0x5, "type": "u8"},
+                ],
+            }
+        },
+        "Player",
+        stride=0x54,
+        header_path=tmp_path / "Player.h",
+    )
+    dialog.show()
+    app.processEvents()
+    # Row 1 is the 0x4 field; widen it to i16 (2 bytes).
+    dialog.table.cellWidget(1, 2).setCurrentText("i16")
+    app.processEvents()
+    assert dialog.table.item(1, 0).text() == "0x4"
+    assert dialog.table.item(2, 0).text() == "0x6"
+    assert [f["offset"] for f in dialog.collect_fields() if f["offset"] >= 0] == [
+        0,
+        0x4,
+        0x6,
+    ]
+    dialog.close()
+
+
 def test_edit_struct_button_refocuses_open_editor(
     app: QApplication, tmp_path: Path
 ) -> None:

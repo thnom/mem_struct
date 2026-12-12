@@ -7,6 +7,7 @@ both, so reading them is unambiguous. There is deliberately no
 "hex" row — the caller is already looking at the hex.
 """
 
+import math
 import struct
 from typing import List, Optional, Tuple
 
@@ -68,7 +69,22 @@ def _char_repr(byte: int) -> str:
 
 
 def _fmt_float(value: float) -> str:
-    return f"{value:.6g}"
+    """Shortest round-trip float text: exact value, no %g data loss.
+
+    ``repr`` already gives the shortest string that round-trips
+    (pi -> '3.141592653589793', 100.5 -> '100.5'); whole values get
+    a trailing '.0' so a float row never looks like an integer
+    ('1.0', not '1'). inf/nan/-inf pass through, signed zeros keep
+    their sign ('-0.0'). Scientific notation is left as repr makes it.
+    """
+    if math.isnan(value):
+        return "nan"
+    if math.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    text = repr(value)
+    if "e" not in text and "." not in text:
+        text += ".0"
+    return text
 
 
 def _two_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
@@ -86,7 +102,7 @@ def _four_byte_rows(
         ("u32", str(struct.unpack(f"{endian}I", data[:4])[0])),
         ("i32", str(struct.unpack(f"{endian}i", data[:4])[0])),
         (
-            "f32",
+            "float (f32)",
             _fmt_float(struct.unpack(f"{endian}f", data[:4])[0]),
         ),
         (
@@ -101,7 +117,7 @@ def _eight_byte_rows(data: bytes, endian: str) -> List[Tuple[str, str]]:
         ("u64", str(struct.unpack(f"{endian}Q", data[:8])[0])),
         ("i64", str(struct.unpack(f"{endian}q", data[:8])[0])),
         (
-            "f64",
+            "double (f64)",
             _fmt_float(struct.unpack(f"{endian}d", data[:8])[0]),
         ),
     ]

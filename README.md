@@ -96,7 +96,7 @@ byte inspector: a compact grid of the raw hex bytes
 where you click one byte (or shift-click for a range) and the table
 below converts *exactly those bytes* to the standard types they're
 long enough for — `05` gives u8/i8/char, a 4-byte selection also
-gives u32/i32/f32 and pointer candidates dereferenced against the
+gives u32/i32/float (f32) and pointer candidates dereferenced against the
 dump (str16/ascii). Conversions use one global byte order —
 big-endian by default (the GameCube dump is BE), switchable to
 little-endian via View → Little-Endian or the BE/LE buttons in the

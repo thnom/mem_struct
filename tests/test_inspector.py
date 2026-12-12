@@ -28,7 +28,7 @@ def test_four_byte_conversions() -> None:
     assert rows["u32"] == "74"
     assert rows["u16"] == "0"
     assert rows["ptr"] == "0x0000004a"
-    assert "f32" in rows
+    assert "float (f32)" in rows
     # Little-endian: single values in the other byte order, no duals.
     rows_le = dict(byte_conversions(None, data, "<"))
     assert rows_le["u32"] == "1241513984"
@@ -69,3 +69,26 @@ def test_inspect_empty() -> None:
     image = MemoryImage(b"", 0x80000000)
     assert inspect_bytes(image, "empty", 0, b"") == ("Inspector — empty: (no bytes)")
     assert byte_conversions(image, b"") == [("(no bytes)", "")]
+
+
+def test_float_and_double_rows_exact_and_labelled() -> None:
+    # float (f32): label spells it out; whole values keep ".0".
+    rows = dict(byte_conversions(None, struct.pack(">f", 1.0)))
+    assert rows["float (f32)"] == "1.0"
+    assert rows["u32"] == "1065353216"  # same bytes as an integer
+    # double (f64): full precision round-trips (no %.6g truncation).
+    pi = 3.141592653589793
+    rows = dict(byte_conversions(None, struct.pack(">d", pi)))
+    assert rows["double (f64)"] == repr(pi)
+    assert rows["double (f64)"] != "3.14159"
+    # f32 precision: unpacked value reprs exactly and re-packs equal.
+    bits = struct.pack(">f", 0.1)
+    text = dict(byte_conversions(None, bits))["float (f32)"]
+    assert struct.pack(">f", float(text)) == bits
+    # Special values.
+    rows = dict(byte_conversions(None, struct.pack(">f", float("inf"))))
+    assert rows["float (f32)"] == "inf"
+    rows = dict(byte_conversions(None, struct.pack(">d", float("nan"))))
+    assert rows["double (f64)"] == "nan"
+    rows = dict(byte_conversions(None, struct.pack(">f", -0.0)))
+    assert rows["float (f32)"] == "-0.0"

@@ -83,11 +83,11 @@ def test_eight_byte_selection_is_compact(app: QApplication) -> None:
         "str16",
         "u32",
         "i32",
-        "f32",
+        "float (f32)",
         "ptr",
         "u64",
         "i64",
-        "f64",
+        "double (f64)",
         "ascii",
     }
     pane.close()

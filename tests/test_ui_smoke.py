@@ -63,6 +63,26 @@ def test_window_builds_and_renders(app: QApplication, tmp_path: Path) -> None:
     # Zero-based C-style indexing: no "#" column, vertical header is 0..n-1.
     assert window.datasheet.verticalHeaderItem(0).text() == "0"
     assert window.record_counter_lbl.text().startswith("Record 0 of ")
+    # Collapsible header: detail rows hidden by default; chevron expands.
+    assert not window.record_raw_lbl.isVisible()
+    assert not window.field_hex_focus_lbl.isVisible()
+    window.btn_header_toggle.click()
+    app.processEvents()
+    assert window.record_raw_lbl.isVisible()
+    assert window.field_hex_focus_lbl.isVisible()
+    window._set_header_expanded(False)
+    app.processEvents()
+    assert not window.record_raw_lbl.isVisible()
+    # List/Grid are icon-only toggle buttons with tooltips.
+    assert (
+        window.btn_view_list.text() == "" and not window.btn_view_list.icon().isNull()
+    )
+    assert (
+        window.btn_view_grid.text() == "" and not window.btn_view_grid.icon().isNull()
+    )
+    assert window.btn_view_list.isCheckable() and window.btn_view_grid.isCheckable()
+    assert "List view" in window.btn_view_list.toolTip()
+    assert "Grid view" in window.btn_view_grid.toolTip()
     # p_history (p_ convention) defaults to a ref preview of its target;
     # its label drops the prefix; clicking Inspect-target bytes opens the pane.
     from mem_struct.formatting import field_label

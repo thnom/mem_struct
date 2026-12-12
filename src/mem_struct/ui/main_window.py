@@ -5,8 +5,8 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -57,6 +57,31 @@ DEFAULT_PROJECT = DATA_DIR / "project.json"
 DEFAULT_DUMP = DATA_DIR / "demo.raw"
 
 
+def _list_icon() -> QIcon:
+    """Three-line list glyph for the List-view toggle."""
+    pixmap = QPixmap(18, 18)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setPen(QPen(QColor("#444444"), 2))
+    for y in (5, 9, 13):
+        painter.drawLine(3, y, 15, y)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _grid_icon() -> QIcon:
+    """Four-cell grid glyph for the Grid-view toggle."""
+    pixmap = QPixmap(18, 18)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setPen(QPen(QColor("#444444"), 1.5))
+    for x in (3, 10):
+        for y in (3, 10):
+            painter.drawRect(x, y, 5, 5)
+    painter.end()
+    return QIcon(pixmap)
+
+
 class MemStructFormApp(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -72,6 +97,7 @@ class MemStructFormApp(QMainWindow):
         self.selected_field_name: Optional[str] = None
         self._syncing_selection: bool = False
         self._view_mode: str = "list"  # "list" or "grid"
+        self._header_expanded: bool = False  # record-details header starts collapsed
         self._form_signature: Optional[Tuple[Any, ...]] = None
         self._form_entries: List[Tuple[str, Any]] = []
         self._list_signature: Optional[Tuple[Any, ...]] = None
@@ -272,15 +298,47 @@ class MemStructFormApp(QMainWindow):
         header_card.setFrameShape(QFrame.Shape.StyledPanel)
         header_layout = QVBoxLayout(header_card)
 
-        title_row = QHBoxLayout()
+        # Collapsed by default: the always-visible row carries only the
+        # compact essentials; the chevron expands the detail rows.
+        header_bar = QHBoxLayout()
+        self.btn_header_toggle = QPushButton("▸")
+        self.btn_header_toggle.setToolTip("Show record bytes and selection details")
+        self.btn_header_toggle.setFixedSize(24, 24)
+        self.btn_header_toggle.clicked.connect(self._toggle_header)
+        header_bar.addWidget(self.btn_header_toggle)
+
         self.form_title_lbl = QLabel("Form View")
         self.form_title_lbl.setStyleSheet("font-size: 15px; font-weight: bold;")
+        header_bar.addWidget(self.form_title_lbl)
         self.form_addr_lbl = QLabel("0x00000000")
         self.form_addr_lbl.setStyleSheet("font-family: monospace; color: #58a6ff;")
-        title_row.addWidget(self.form_title_lbl)
-        title_row.addWidget(self.form_addr_lbl)
-        title_row.addStretch()
-        header_layout.addLayout(title_row)
+        header_bar.addWidget(self.form_addr_lbl)
+        header_bar.addStretch()
+
+        # Icon-only List/Grid toggle (Football Manager-style grid is the
+        # second icon). Tooltips spell out both modes.
+        self.btn_view_list = QPushButton()
+        self.btn_view_list.setIcon(_list_icon())
+        self.btn_view_list.setIconSize(QSize(16, 16))
+        self.btn_view_list.setToolTip("List view — one field per row")
+        self.btn_view_grid = QPushButton()
+        self.btn_view_grid.setIcon(_grid_icon())
+        self.btn_view_grid.setIconSize(QSize(16, 16))
+        self.btn_view_grid.setToolTip("Grid view — label/value pairs side by side")
+        for b in (self.btn_view_list, self.btn_view_grid):
+            b.setCheckable(True)
+            b.setFixedSize(28, 24)
+        self.btn_view_list.setChecked(True)
+        self.btn_view_grid.setChecked(False)
+        self.btn_view_list.clicked.connect(lambda: self._set_view_mode("list"))
+        self.btn_view_grid.clicked.connect(lambda: self._set_view_mode("grid"))
+        header_bar.addWidget(self.btn_view_list)
+        header_bar.addWidget(self.btn_view_grid)
+
+        self.btn_copy_record = QPushButton("Copy Record (TSV)")
+        self.btn_copy_record.clicked.connect(self._copy_record_tsv)
+        header_bar.addWidget(self.btn_copy_record)
+        header_layout.addLayout(header_bar)
 
         self.record_raw_lbl = QLabel("Record Bytes: ")
         self.record_raw_lbl.setStyleSheet("font-family: monospace; font-size: 12px;")
@@ -294,29 +352,7 @@ class MemStructFormApp(QMainWindow):
             "font-family: monospace; font-size: 12px; color: #7ee787;"
         )
         header_layout.addWidget(self.field_hex_focus_lbl)
-
-        insp_bar = QHBoxLayout()
-        self.btn_copy_record = QPushButton("Copy Record (TSV)")
-        self.btn_copy_record.clicked.connect(self._copy_record_tsv)
-        insp_bar.addWidget(self.btn_copy_record)
-        insp_bar.addStretch()
-        header_layout.addLayout(insp_bar)
-
-        # View toggle: List (QFormLayout) vs Grid (label/value pairs side by side).
-        view_bar = QHBoxLayout()
-        self.btn_view_list = QPushButton("List view")
-        self.btn_view_grid = QPushButton("Grid view")
-        for b in (self.btn_view_list, self.btn_view_grid):
-            b.setCheckable(True)
-        self.btn_view_list.setChecked(True)
-        self.btn_view_grid.setChecked(False)
-        self.btn_view_list.clicked.connect(lambda: self._set_view_mode("list"))
-        self.btn_view_grid.clicked.connect(lambda: self._set_view_mode("grid"))
-        view_bar.addWidget(QLabel("View:"))
-        view_bar.addWidget(self.btn_view_list)
-        view_bar.addWidget(self.btn_view_grid)
-        view_bar.addStretch()
-        header_layout.addLayout(view_bar)
+        self._set_header_expanded(False)
 
         form_outer.addWidget(header_card)
 
@@ -502,6 +538,25 @@ class MemStructFormApp(QMainWindow):
         self._form_entries = build_entries(
             st_def, stride, self.show_raw_chk.isChecked()
         )
+
+    def _set_header_expanded(self, expanded: bool) -> None:
+        """Show/hide the record-bytes + selection detail rows.
+
+        Collapsed (default) leaves just the title row, so the fields
+        take nearly the pane's full height.
+        """
+        self._header_expanded = expanded
+        self.record_raw_lbl.setVisible(expanded)
+        self.field_hex_focus_lbl.setVisible(expanded)
+        self.btn_header_toggle.setText("▾" if expanded else "▸")
+        self.btn_header_toggle.setToolTip(
+            "Hide record bytes and selection details"
+            if expanded
+            else "Show record bytes and selection details"
+        )
+
+    def _toggle_header(self) -> None:
+        self._set_header_expanded(not self._header_expanded)
 
     def _set_view_mode(self, mode: str) -> None:
         self._view_mode = mode

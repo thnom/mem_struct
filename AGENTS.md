@@ -78,8 +78,11 @@ commit history. For how to use/build the app, see `README.md`.
   touching the header — untick/Cancel/close reverts, Save commits.
   Hiding the dialog while testing **parks** it (`parked` signal): the
   preview stays live, a Testing switch + Commit/Discard appears in the
-  main-window header, and re-invoking Edit Struct re-shows the same
-  editor instead of opening a second one.
+  main-window header, and re-invoking Edit Struct re-shows/raises the
+  same editor instead of opening a second one (no "already open" error,
+  even if it's merely buried under the main window). The editor's field
+  table is ExtendedSelection whole-rows: the remove button reads
+  "Remove Field" / "Remove Fields (N)" and deletes all selected rows.
 
 ## Conventions
 

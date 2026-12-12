@@ -1620,15 +1620,30 @@ class MemStructFormApp(QMainWindow):
         dialog.hide()
         self._sync_struct_testing_chrome(dialog, True)
 
-    def _reshow_struct_editor(self) -> None:
+    def _reshow_struct_editor(
+        self,
+        focus_field: Optional[str] = None,
+        focus_gap: Optional[int] = None,
+    ) -> None:
+        """Bring an existing (possibly buried/parked) editor to the front."""
         dialog = self._struct_editor
         if dialog is None:
             self.edit_struct_definition()
             return
         self._struct_editor_hidden = False
+        dialog.setVisible(True)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+        if focus_field:
+            dialog.select_field(focus_field)
+        if focus_gap is not None:
+            row = dialog.add_field("", focus_gap, "u8")
+            dialog.table.setCurrentCell(row, 1)
+            dialog.table.scrollToItem(
+                dialog.table.item(row, 1),
+                dialog.table.ScrollHint.EnsureVisible,
+            )
         self._sync_struct_testing_chrome(dialog, dialog.testing)
 
     def _on_main_testing_toggled(self, on: bool) -> None:
@@ -1744,20 +1759,14 @@ class MemStructFormApp(QMainWindow):
         the trial layout, navigate records, check the datasheet). The
         dialog's ``closed`` signal is the single cleanup point (commit
         on Save, revert otherwise) regardless of how it ends. Returns
-        the dialog (already shown) or None if one is already open / no
-        struct is loaded. Re-invoking while a testing preview is parked
-        re-shows the same editor instead of opening a second one.
+        the dialog (already shown) or None if no struct is loaded.
+        Re-invoking while an editor is already open just brings it back
+        to the front (it may be behind the main window, or parked while
+        testing) instead of erroring.
         """
         if self._struct_editor is not None:
-            if self._struct_editor_hidden and self._struct_editor.testing:
-                self._reshow_struct_editor()
-                return self._struct_editor
-            QMessageBox.information(
-                self,
-                "Struct editor open",
-                "Finish (Save/Cancel/close) the open Struct Editor first.",
-            )
-            return None
+            self._reshow_struct_editor(focus_field=field_name, focus_gap=gap_start)
+            return self._struct_editor
         st_name = self._current_struct_name()
         if not st_name or st_name not in self.project.structs_map:
             QMessageBox.information(

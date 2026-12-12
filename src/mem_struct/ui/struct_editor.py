@@ -111,7 +111,13 @@ class StructEditorDialog(QDialog):
             3, QHeaderView.ResizeMode.ResizeToContents
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        # Whole rows, multiple at a time (Ctrl/Shift-click) so Remove can
+        # delete several fields at once.
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         apply_selection_palette(self.table)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda *_a: self._sync_remove_button()
+        )
         # Live testing preview: any cell edit re-emits the trial struct.
         self.table.itemChanged.connect(lambda _i: self._emit_preview())
         layout.addWidget(self.table, stretch=1)
@@ -153,6 +159,7 @@ class StructEditorDialog(QDialog):
         self.btn_prev_gap = QPushButton("Add Field in First Gap")
         self.btn_prev_gap.clicked.connect(self.add_field_in_first_gap)
         self.btn_remove = QPushButton("Remove Field")
+        self.btn_remove.setToolTip("Delete the selected field(s)")
         self.btn_remove.clicked.connect(self.remove_selected)
         btn_row.addWidget(self.btn_add)
         btn_row.addWidget(self.btn_prev_gap)
@@ -300,6 +307,7 @@ class StructEditorDialog(QDialog):
         self.table.blockSignals(False)
         self.table.selectRow(row)
         self.table.setCurrentCell(row, 1)
+        self._sync_remove_button()
         self._emit_preview()
         # Show in place: the row was inserted at its offset among its
         # neighbours, so scroll it into view rather than leaving the
@@ -349,11 +357,33 @@ class StructEditorDialog(QDialog):
                 end = max(end, int(f["offset"]) + BE_TYPES[f["type"]][0])
         return end
 
+    def _selected_rows(self) -> list:
+        """Sorted row indices in the current selection (current row too)."""
+        model = self.table.selectionModel()
+        rows = {idx.row() for idx in model.selectedRows()} if model else set()
+        if self.table.currentRow() >= 0:
+            rows.add(self.table.currentRow())
+        return sorted(rows)
+
+    def _sync_remove_button(self) -> None:
+        """'Remove Field' / 'Remove Fields (N)' follows the selection."""
+        n = len(self._selected_rows())
+        label = {0: "Remove Field", 1: "Remove Field"}.get(n) or f"Remove Fields ({n})"
+        if self.btn_remove.text() != label:
+            self.btn_remove.setText(label)
+        self.btn_remove.setEnabled(n > 0)
+
     def remove_selected(self) -> None:
-        row = self.table.currentRow()
-        if row >= 0:
-            self.table.removeRow(row)
-            self._emit_preview()
+        """Delete every selected row (falling back to the current row)."""
+        rows = self._selected_rows()
+        if not rows:
+            return
+        # Bottom-up so earlier removals don't shift later indices.
+        for row in sorted(rows, reverse=True):
+            if 0 <= row < self.table.rowCount():
+                self.table.removeRow(row)
+        self._sync_remove_button()
+        self._emit_preview()
 
     def collect_fields(self) -> list:
         fields = []

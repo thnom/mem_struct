@@ -192,8 +192,11 @@ When you figure out what an unknown `[RAW]` gap means, define it
 right there: right-click the gap → **Define field in gap…**, or use
 **Edit Struct** in the record header / **File → Edit Struct
 Definition…**. The dialog lists the struct's fields (offset, name,
-type); rename, retype, move or delete rows, or Add Field (the
-gap button starts one in the first free range). Save validates
+type); rename, retype, move or delete rows (Ctrl/Shift-click selects
+several at once — the button becomes **Remove Fields (N)**), or Add
+Field (the gap button starts one in the first free range). Clicking
+Edit Struct while the editor is already open just brings it back to
+the front. Save validates
 identifiers, overlaps and the record stride, then writes the C
 header back (`data/Player.h`, previous version kept as `.bak`) —
 the app re-renders with the new labelled field, and the same header

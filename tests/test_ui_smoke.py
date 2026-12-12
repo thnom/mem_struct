@@ -693,6 +693,92 @@ def test_struct_testing_parked_discard_from_main_window(
     window.close()
 
 
+def test_edit_struct_button_refocuses_open_editor(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Re-clicking Edit Struct raises the existing editor (no error/second)."""
+    window, _header = _testing_window(tmp_path)
+    window.show()
+    app.processEvents()
+    window.edit_struct_definition()
+    app.processEvents()
+    dialog = window._struct_editor
+    assert dialog is not None and dialog.isVisible()
+
+    # Buried under the main window (hidden here) -> button brings it front.
+    dialog.hide()
+    app.processEvents()
+    assert not dialog.isVisible()
+    window.edit_struct_definition()
+    app.processEvents()
+    assert window._struct_editor is dialog and dialog.isVisible()
+
+    # Same via the header button itself.
+    dialog.hide()
+    app.processEvents()
+    window.btn_edit_struct.click()
+    app.processEvents()
+    assert window._struct_editor is dialog and dialog.isVisible()
+    dialog.close()
+    app.processEvents()
+    window.close()
+
+
+def test_struct_editor_remove_multiple_selected_fields(
+    app: QApplication, tmp_path: Path
+) -> None:
+    """Multi-select delete: button pluralises and removes all selected rows."""
+    from mem_struct.ui.struct_editor import StructEditorDialog
+
+    header = tmp_path / "Player.h"
+    header.write_text("struct Player {\n    pointer college;\n    byte weight;\n};\n")
+    dialog = StructEditorDialog(
+        None,
+        {
+            "Player": {
+                "name": "Player",
+                "size": 0x54,
+                "fields": [
+                    {"name": "college", "offset": 0, "type": "ptr"},
+                    {"name": "weight", "offset": 0x26, "type": "u8"},
+                    {"name": "height", "offset": 0x27, "type": "u8"},
+                    {"name": "speed", "offset": 0x2C, "type": "u8"},
+                ],
+            }
+        },
+        "Player",
+        stride=0x54,
+        header_path=header,
+    )
+    dialog.show()
+    app.processEvents()
+    assert dialog.btn_remove.text() == "Remove Field"
+
+    # Select two non-adjacent rows (Ctrl-click semantics via model).
+    selection = dialog.table.selectionModel()
+    assert selection is not None
+    dialog.table.selectRow(1)
+    selection.select(
+        dialog.table.model().index(3, 0),
+        selection.SelectionFlag.Toggle | selection.SelectionFlag.Rows,
+    )
+    app.processEvents()
+    assert dialog._selected_rows() == [1, 3]
+    assert dialog.btn_remove.text() == "Remove Fields (2)"
+    assert dialog.btn_remove.isEnabled()
+
+    dialog.remove_selected()
+    app.processEvents()
+    assert [f["name"] for f in dialog.collect_fields()] == ["college", "height"]
+    assert dialog.btn_remove.text() == "Remove Field"
+    # Single-row fallback still works (current row only).
+    dialog.table.selectRow(0)
+    dialog.remove_selected()
+    app.processEvents()
+    assert [f["name"] for f in dialog.collect_fields()] == ["height"]
+    dialog.close()
+
+
 def test_add_field_inserts_in_place_and_scrolls(
     app: QApplication, tmp_path: Path
 ) -> None:
